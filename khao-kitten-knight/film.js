@@ -162,15 +162,16 @@ function duckState(t) {
   if (t < 31.8) {
     const u = eio(pr(t, 4.0, 11.0));
     const p = [lerp(600, DIP[0], u), lerp(1720, DIP[1], u)];
-    D.x = p[0] + 6 * Math.sin(t * 0.9); D.y = p[1] + bobY(t, 4); D.padX = D.x; D.padY = D.y + 2;
+    const side = 120 * ss(pr(t, 27.5, 29.5));   // the duckling paddles its pad aside as the boat comes close
+    D.x = p[0] + 6 * Math.sin(t * 0.9) + side; D.y = p[1] + bobY(t, 4) - 0.25 * side; D.padX = D.x; D.padY = D.y + 2;
     D.flip = true;   // faces left, toward Khao
     if (t > 31.2) { D.expr = 'surprised'; }
     return D;
   }
-  D.padX = DIP[0] + 6 * Math.sin(t * 0.9); D.padY = DIP[1] + bobY(t, 4) + 2;
+  D.padX = DIP[0] + 120 + 6 * Math.sin(t * 0.9); D.padY = DIP[1] - 30 + bobY(t, 4) + 2;
   if (t < 32.4) { // hop into the boat
     const u = pr(t, 31.8, 32.3); const [bx, by] = heartAt(0.5);
-    D.x = lerp(DIP[0] + 10, bx + 40, u); D.y = lerp(DIP[1], by - 12, u) - 60 * Math.sin(u * Math.PI); D.pose = 'hop'; D.expr = 'open'; D.flip = true; return D;
+    D.x = lerp(DIP[0] + 120, bx + 40, u); D.y = lerp(DIP[1] - 30, by - 12, u) - 60 * Math.sin(u * Math.PI); D.pose = 'hop'; D.expr = 'open'; D.flip = true; return D;
   }
   if (t < 36.6) { const [bx, by] = heartAt(boatU(t)); D.x = bx + 42; D.y = by - 12 + bobY(t, 3); D.expr = 'open'; D.inBoat = true; D.flip = true; return D; }
   if (t < 40.0) {
