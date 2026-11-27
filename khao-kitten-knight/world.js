@@ -26,8 +26,8 @@ const FLOWERS = [[250, 806, 1.0], [1390, 884, 0.9], [190, 1214, 1.0], [1290, 162
 const BUDS = [[420, 900], [1220, 1080], [120, 1450], [1490, 1500], [470, 1990]];
 const RIPPLES = Array.from({ length: 46 }, (_, i) => [130 + R() * 1340, 700 + R() * 1320, 30 + R() * 40, R()]);
 const TUFTS_FAR = Array.from({ length: 16 }, (_, i) => [40 + i * 100 + R() * 40, 600 + R() * 20]);
-const TUFTS_NEAR = Array.from({ length: 18 }, (_, i) => [30 + i * 92 + R() * 30, 2150 + R() * 380]);
-const NEAR_FLOWERS = Array.from({ length: 14 }, (_, i) => [60 + R() * 1480, 2160 + R() * 380, R()]);
+const TUFTS_NEAR = Array.from({ length: 22 }, (_, i) => [30 + (i % 18) * 92 + R() * 30, 2150 + R() * 700]).filter(([x, y]) => !(x > 90 && x < 520 && y < 2290));   // keep the title clear
+const NEAR_FLOWERS = Array.from({ length: 14 }, (_, i) => [60 + R() * 1480, 2160 + R() * 380, R()]).filter(([x, y]) => !(x > 90 && x < 520 && y < 2290));
 export const STEP_PAD = [760, 1960];   // the pad Khao tries to step on
 
 // drawing-on time for an element at height y (the pond is drawn along Khao's gaze, bottom → top, 5.0–8.0 s)
@@ -103,7 +103,7 @@ export function sun(L, t, seed = 300) {
 export function drawWorld(BG, WAX, t, heartDraw) {
   const Lf = BG.f, Ll = BG.l;
   // near bank grass
-  const near = [[-100, BANK - 10], [400, BANK + 4], [800, BANK + 18], [1200, BANK + 4], [1700, BANK - 10], [1700, 2700], [-100, 2700]];
+  const near = [[-100, BANK - 10], [400, BANK + 4], [800, BANK + 18], [1200, BANK + 4], [1700, BANK - 10], [1700, 3100], [-100, 3100]];
   fill(Lf, near, { col: K.green, p: 0.82, gap: 11, w: 12, ang: 0.4, seed: 11, over: 4, boil: 0 });
   TUFTS_NEAR.forEach(([x, y], i) => tuft(Ll, x, y, 40 + i, 1));
   NEAR_FLOWERS.forEach(([x, y, k], i) => { dab(Lf, x, y, 10, { col: k < 0.5 ? K.pink : K.lemon, p: 0.95, seed: 70 + i, boil: 0 }); dab(Lf, x, y, 4, { col: K.orange, p: 1, seed: 90 + i, boil: 0 }); });
@@ -145,7 +145,7 @@ export const BANDS = [
   { y0: -150, y1: 700, t0: 45.0, t1: 45.95, dir: 1, seed: 1 },
   { y0: 620, y1: 1350, t0: 45.8, t1: 46.75, dir: -1, seed: 2 },
   { y0: 1270, y1: 1960, t0: 46.6, t1: 47.55, dir: 1, seed: 3 },
-  { y0: 1880, y1: 2750, t0: 47.4, t1: 48.4, dir: -1, seed: 4 },
+  { y0: 1880, y1: 3150, t0: 47.4, t1: 48.4, dir: -1, seed: 4 },
 ];
 const X0 = -260, X1 = 1860;
 export function bandFront(b, t) { const u = clamp((t - b.t0) / (b.t1 - b.t0)); const e = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2; const v = 0.15 * u + 0.85 * e; return b.dir > 0 ? lerp(X0, X1, v) : lerp(X1, X0, v); }

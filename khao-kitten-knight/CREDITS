@@ -1,0 +1,17 @@
+Little Khao, the Kitten Knight — "The Lotus Pond"
+
+Story, characters (Khao, Ped the duckling, the mother duck), animation, sound design and music: original, made in code in this folder.
+Crayon / watercolour drawing engine (gl.js, crayon.js, rig.js): adapted from Lemo-Opuscar's Crayon Picture Book demo,
+  github.com/lemomo-ai/lemo-opuscar — code under the MIT License.
+
+Music: original score (music/score.py). Melody, harmony and arrangement are original.
+  Samples, all CC0 1.0 (public domain dedication):
+    Versilian Community Sample Library — Versilian Studios: marimba, alto recorder, vibraphone, glockenspiel, woodblock, shaker
+    VS Chamber Orchestra: Community Edition — Versilian Studios / Sam Gossner: clarinet, clarinet staccato, bassoon staccato
+    FreePats project (freepats.zenvoid.org): nylon-string guitar, ukulele
+  Kalimba: modal synthesis (Lemo-Opuscar core/audio/pluck.py, MIT), no samples.
+Foley and ambience: procedural synthesis (mix.py), no recordings.
+Fonts (SIL Open Font License 1.1, licence texts in fonts/):
+  Gaegu — JIKJI SOFT (English title)
+  Itim — Cadson Demak (Thai title line)
+No narration, no AI-generated images, video or music.
