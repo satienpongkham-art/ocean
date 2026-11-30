@@ -1,0 +1,377 @@
+//@version=6
+// =====================================================================
+// GoldDaySetup - ผู้ช่วยหาจุดเข้าทองคำ (XAUUSD) Setup 1 + Setup 3
+// ใช้กับกราฟ 15 นาทีเท่านั้น · วันละ 1 สัญญาณ · หาสัญญาณ 14:00-24:00 เวลาไทย
+//
+// ผู้ช่วยอย่างเดียว: script นี้ไม่เชื่อมต่อโบรกและไม่ส่งคำสั่งซื้อขายจริง
+// คำสั่ง strategy.* ด้านล่างเป็นการจำลองของ TradingView สำหรับ Strategy Tester เท่านั้น
+// เจ้าของเปิดออเดอร์เองในแอปของโบรก
+//
+// 1 จุด = ราคาขยับ $0.01 เสมอ · เวลาทั้งหมดใช้เขตเวลา Asia/Bangkok
+// กันการเปลี่ยนสัญญาณย้อนหลัง: ข้อมูล 4h/1h/รายวัน ใช้ค่า [1] + lookahead_on
+// (ค่าของแท่งที่ปิดแล้วเท่านั้น) และตัดสินสัญญาณตอนแท่ง 15 นาทีปิดแล้ว
+//
+// ฟังก์ชันตรรกะล้วนด้านล่างตรงกับ mt5/GoldDaySetup/Logic.mqh ทุกสูตร
+// โหมดทดสอบตัวเองใช้ชุดค่าทดสอบเดียวกับ mt5/tests/test_logic.cpp
+// =====================================================================
+strategy("GoldDaySetup", overlay = true, pyramiding = 0, commission_type = strategy.commission.cash_per_order, commission_value = 1.5, max_lines_count = 100, max_labels_count = 50)
+
+// ---------------------------------------------------------------------
+// ค่าตั้ง
+// ---------------------------------------------------------------------
+G_RULE  = "กฎ"
+G_SETUP = "Setup"
+G_TIME  = "เวลา"
+G_OTHER = "อื่น ๆ"
+
+lot               = input.float(0.1, "lot (ใช้คำนวณความเสี่ยงและจำลองเทรด)", minval = 0.01, step = 0.01, group = G_RULE)
+contract          = input.float(100.0, "ขนาดสัญญา (ออนซ์ต่อ 1 lot)", minval = 1.0, step = 1.0, group = G_RULE)
+slPoints          = input.int(500, "Stop loss (จุด · 1 จุด = $0.01)", minval = 1, group = G_RULE)
+tpPoints          = input.int(1000, "Take profit (จุด · 1 จุด = $0.01)", minval = 1, group = G_RULE)
+useSetup1         = input.bool(true, "ใช้ Setup 1 (เข้าตามเทรนด์ตอนราคาย่อ)", group = G_SETUP)
+useSetup3         = input.bool(true, "ใช้ Setup 3 (เข้าตอนราคาเด้งจากแนว)", group = G_SETUP)
+setup3TrendFilter = input.bool(true, "Setup 3 ต้องตรงเทรนด์ 4h", group = G_SETUP)
+emaTrend          = input.int(50, "EMA ดูเทรนด์ 4h/1h", minval = 1, group = G_SETUP)
+emaSlopeBars      = input.int(3, "เทียบ EMA เทรนด์กับกี่แท่งก่อนหน้า", minval = 1, group = G_SETUP)
+emaPullback       = input.int(20, "EMA จุดย่อบนกราฟ 15 นาที", minval = 1, group = G_SETUP)
+touchPoints       = input.int(100, "ระยะที่ถือว่าแตะ EMA/แนว (จุด)", minval = 0, group = G_SETUP)
+swingLookback     = input.int(50, "หาจุดกลับตัว 4h ย้อนหลังกี่แท่ง", minval = 3, group = G_SETUP)
+swingCount        = input.int(3, "จำนวนจุดกลับตัว 4h ล่าสุดที่ใช้ต่อฝั่ง (สูงสุด 3)", minval = 0, maxval = 3, group = G_SETUP)
+startThai         = input.string("14:00", "เริ่มหาสัญญาณ (เวลาไทย HH:MM)", group = G_TIME)
+endThai           = input.string("24:00", "หยุดหาสัญญาณ (เวลาไทย HH:MM)", group = G_TIME)
+forceCloseThai    = input.string("04:00", "ปิดไม้จำลองที่ค้าง (เวลาไทย HH:MM)", group = G_TIME)
+selfTest          = input.bool(false, "โหมดทดสอบตัวเอง", group = G_OTHER)
+
+TZ = "Asia/Bangkok"
+MAX_SIGNALS_DRAWN = 20   // เก็บรูปสัญญาณย้อนหลังไว้กี่ครั้ง (ลบอันเก่าเอง ไม่ให้ชนเพดานเส้น)
+
+// ---------------------------------------------------------------------
+// ตรรกะล้วน (ตรงกับ Logic.mqh)
+// ---------------------------------------------------------------------
+pointsToPrice(int points) =>
+    points * 0.01
+
+trendDir(float c, float ema, float emaPrev) =>
+    c > ema and ema > emaPrev ? 1 : c < ema and ema < emaPrev ? -1 : 0
+
+confirmedTrend(int dH4, int dH1) =>
+    dH4 == dH1 and dH4 != 0 ? dH4 : 0
+
+isBullRejection(float o, float h, float l, float c, float po, float pc) =>
+    c > o and (math.min(o, c) - l >= c - o or (c >= math.max(po, pc) and o <= math.min(po, pc)))
+
+isBearRejection(float o, float h, float l, float c, float po, float pc) =>
+    c < o and (h - math.max(o, c) >= o - c or (c <= math.min(po, pc) and o >= math.max(po, pc)))
+
+setup1Signal(int trend, float o, float h, float l, float c, float po, float pc, float ema20, float touch) =>
+    int sig = 0
+    if trend == 1 and l <= ema20 + touch and c > ema20 and isBullRejection(o, h, l, c, po, pc)
+        sig := 1
+    else if trend == -1 and h >= ema20 - touch and c < ema20 and isBearRejection(o, h, l, c, po, pc)
+        sig := -1
+    sig
+
+setup3Signal(float level, int trendFilterDir, bool filterOn, float o, float h, float l, float c, float po, float pc, float touch) =>
+    int sig = 0
+    if l <= level + touch and c > level and isBullRejection(o, h, l, c, po, pc) and (not filterOn or trendFilterDir == 1)
+        sig := 1
+    else if h >= level - touch and c < level and isBearRejection(o, h, l, c, po, pc) and (not filterOn or trendFilterDir == -1)
+        sig := -1
+    sig
+
+isSwingHigh(float h0, float h1, float h2, float h3, float h4) =>
+    h2 > h0 and h2 > h1 and h2 > h3 and h2 > h4
+
+isSwingLow(float l0, float l1, float l2, float l3, float l4) =>
+    l2 < l0 and l2 < l1 and l2 < l3 and l2 < l4
+
+inWindow(int m, int startMin, int endMin) =>
+    endMin <= startMin ? (m >= startMin or m < endMin) : (m >= startMin and m < endMin)
+
+shouldForceClose(int thaiMin, int closeMin, int startMin) =>
+    inWindow(thaiMin, closeMin, startMin)
+
+pickSignal(int s1, int s3) =>
+    s1 != 0 ? s1 : s3
+
+// "HH:MM" -> นาทีของวัน (24:00 -> 1440) · ผิดรูปแบบคืน -1 (เหมือน ParseHHMM ใน EA)
+parseHHMM(string s) =>
+    int result = -1
+    array<string> parts = str.split(s, ":")
+    if array.size(parts) == 2
+        float hf = str.tonumber(array.get(parts, 0))
+        float mf = str.tonumber(array.get(parts, 1))
+        if not na(hf) and not na(mf)
+            int hh = int(hf)
+            int mm = int(mf)
+            if hh >= 0 and hh <= 24 and mm >= 0 and mm <= 59 and hh * 60 + mm <= 1440
+                result := hh * 60 + mm
+    result
+
+trendText(int d) =>
+    d > 0 ? "ขึ้น" : d < 0 ? "ลง" : "ไม่มีเทรนด์"
+
+// ---------------------------------------------------------------------
+// ทดสอบตัวเอง: ชุดค่าเดียวกับ mt5/tests/test_logic.cpp
+// (ไม่รวม ThaiMinutes, ComputeStops, LotIsExact, SpreadOk ที่ Pine ไม่ใช้)
+// ---------------------------------------------------------------------
+chk(array<string> names, array<bool> oks, string name, bool ok) =>
+    array.push(names, name)
+    array.push(oks, ok)
+    ok
+
+selfTestChecks() =>
+    names = array.new<string>()
+    oks = array.new<bool>()
+    // test_points_to_price
+    chk(names, oks, "pointsToPrice(500)==5.0", math.abs(pointsToPrice(500) - 5.0) < 1e-9)
+    chk(names, oks, "pointsToPrice(1000)==10.0", math.abs(pointsToPrice(1000) - 10.0) < 1e-9)
+    // test_trend
+    chk(names, oks, "trendDir(2010,2000,1995)==1", trendDir(2010, 2000, 1995) == 1)
+    chk(names, oks, "trendDir(1990,2000,2005)==-1", trendDir(1990, 2000, 2005) == -1)
+    chk(names, oks, "trendDir(2010,2000,2005)==0", trendDir(2010, 2000, 2005) == 0)
+    chk(names, oks, "confirmedTrend(1,1)==1", confirmedTrend(1, 1) == 1)
+    chk(names, oks, "confirmedTrend(1,-1)==0", confirmedTrend(1, -1) == 0)
+    chk(names, oks, "confirmedTrend(0,0)==0", confirmedTrend(0, 0) == 0)
+    chk(names, oks, "confirmedTrend(-1,-1)==-1", confirmedTrend(-1, -1) == -1)
+    // test_rejection
+    chk(names, oks, "isBullRejection pin bar", isBullRejection(2000, 2003, 1994, 2002, 2001, 1999))
+    chk(names, oks, "not isBullRejection bear candle", not isBullRejection(2002, 2003, 1999, 2000.5, 2001, 1999))
+    chk(names, oks, "isBullRejection engulfing", isBullRejection(1998, 2004, 1997, 2003, 2001, 1999))
+    chk(names, oks, "isBearRejection bear pin", isBearRejection(2000, 2006, 1997, 1998, 1999, 2001))
+    chk(names, oks, "isBearRejection bear engulfing", isBearRejection(2002, 2003, 1996, 1997, 1999, 2001))
+    chk(names, oks, "not isBearRejection bull candle", not isBearRejection(1998, 2004, 1997, 2003, 2001, 1999))
+    // test_setup1
+    chk(names, oks, "setup1Signal buy pullback==1", setup1Signal(1, 2000.5, 2003, 2000.2, 2002.5, 2001.0, 2000.6, 2000, 1.0) == 1)
+    chk(names, oks, "setup1Signal no trend==0", setup1Signal(0, 2000.5, 2003, 2000.2, 2002.5, 2001.0, 2000.6, 2000, 1.0) == 0)
+    chk(names, oks, "setup1Signal no touch==0", setup1Signal(1, 2001.6, 2004, 2001.5, 2003.5, 2002.0, 2001.6, 2000, 1.0) == 0)
+    chk(names, oks, "setup1Signal close below ema==0", setup1Signal(1, 1999.0, 2000.5, 1998.0, 1999.8, 2000.2, 1999.0, 2000, 1.0) == 0)
+    chk(names, oks, "setup1Signal sell pullback==-1", setup1Signal(-1, 1999.5, 1999.8, 1997.0, 1997.5, 1999.0, 1999.4, 2000, 1.0) == -1)
+    // test_setup3_*
+    chk(names, oks, "setup3Signal buy at support==1", setup3Signal(1990, 1, true, 1990.5, 1993, 1989.5, 1992.5, 1991.0, 1990.6, 1.0) == 1)
+    chk(names, oks, "setup3Signal sell at resistance==-1", setup3Signal(2010, -1, true, 2009.5, 2010.5, 2007.0, 2007.5, 2009.0, 2009.4, 1.0) == -1)
+    chk(names, oks, "setup3Signal filter blocks no trend==0", setup3Signal(1990, 0, true, 1990.5, 1993, 1989.5, 1992.5, 1991.0, 1990.6, 1.0) == 0)
+    chk(names, oks, "setup3Signal filter off==1", setup3Signal(1990, 0, false, 1990.5, 1993, 1989.5, 1992.5, 1991.0, 1990.6, 1.0) == 1)
+    // test_swings
+    chk(names, oks, "isSwingHigh(1,2,5,3,4)", isSwingHigh(1, 2, 5, 3, 4))
+    chk(names, oks, "not isSwingHigh(1,5,5,3,4)", not isSwingHigh(1, 5, 5, 3, 4))
+    chk(names, oks, "isSwingLow(5,4,1,3,4)", isSwingLow(5, 4, 1, 3, 4))
+    chk(names, oks, "not isSwingLow(5,1,1,3,4)", not isSwingLow(5, 1, 1, 3, 4))
+    // test_in_window_edges
+    chk(names, oks, "inWindow(1439,840,1440)", inWindow(1439, 840, 1440))
+    chk(names, oks, "not inWindow(0,840,1440)", not inWindow(0, 840, 1440))
+    chk(names, oks, "inWindow(840,840,1440)", inWindow(840, 840, 1440))
+    chk(names, oks, "not inWindow(839,840,1440)", not inWindow(839, 840, 1440))
+    chk(names, oks, "inWindow(60,1320,240)", inWindow(60, 1320, 240))
+    // test_force_close_window
+    chk(names, oks, "shouldForceClose(240,240,840)", shouldForceClose(240, 240, 840))
+    chk(names, oks, "not shouldForceClose(239,240,840)", not shouldForceClose(239, 240, 840))
+    chk(names, oks, "shouldForceClose(839,240,840)", shouldForceClose(839, 240, 840))
+    chk(names, oks, "not shouldForceClose(900,240,840)", not shouldForceClose(900, 240, 840))
+    // test_spread_pick_lot (PickSignal เท่านั้น)
+    chk(names, oks, "pickSignal(1,-1)==1", pickSignal(1, -1) == 1)
+    chk(names, oks, "pickSignal(0,-1)==-1", pickSignal(0, -1) == -1)
+    [names, oks]
+
+// ---------------------------------------------------------------------
+// ข้อมูล timeframe ใหญ่ (คำนวณใน context ของ timeframe นั้น แล้วเลื่อน [1]
+// เพื่อใช้เฉพาะแท่งที่ปิดแล้ว · เรียกผ่าน request.security + lookahead_on)
+// ---------------------------------------------------------------------
+// ทิศเทรนด์จากแท่งที่ปิดแล้ว: close[1], ema[1], ema[1 + slope] (เหมือน GetTrend ใน EA)
+htfTrendClosed() =>
+    float e = ta.ema(close, emaTrend)
+    int d = trendDir(close, e, e[emaSlopeBars])
+    d[1]
+
+// จุดกลับตัว 4h ตัวที่ k (0 = ล่าสุด) แบบ fractal 2 แท่ง แท่งกลาง = high[2]
+// อายุวัดจากแท่ง 4h ปัจจุบัน (ตอนใช้งานคือแท่งถัดไป จึง +1) เหมือน shift i ใน EA:
+// แท่งกลางล่าสุดที่เป็นไปได้ = shift 3 · เกิน swingLookback = ไม่ใช้ (na)
+swingHighClosed(simple int k) =>
+    bool cond = isSwingHigh(high[4], high[3], high[2], high[1], high)
+    float v = ta.valuewhen(cond, high[2], k)
+    int b = ta.valuewhen(cond, bar_index - 2, k)
+    float res = not na(b) and bar_index + 1 - b <= swingLookback ? v : na
+    res[1]
+
+swingLowClosed(simple int k) =>
+    bool cond = isSwingLow(low[4], low[3], low[2], low[1], low)
+    float v = ta.valuewhen(cond, low[2], k)
+    int b = ta.valuewhen(cond, bar_index - 2, k)
+    float res = not na(b) and bar_index + 1 - b <= swingLookback ? v : na
+    res[1]
+
+int dirH4 = nz(request.security(syminfo.tickerid, "240", htfTrendClosed(), lookahead = barmerge.lookahead_on))
+int dirH1 = nz(request.security(syminfo.tickerid, "60", htfTrendClosed(), lookahead = barmerge.lookahead_on))
+float pdh = request.security(syminfo.tickerid, "D", high[1], lookahead = barmerge.lookahead_on)
+float pdl = request.security(syminfo.tickerid, "D", low[1], lookahead = barmerge.lookahead_on)
+float swH0 = request.security(syminfo.tickerid, "240", swingHighClosed(0), lookahead = barmerge.lookahead_on)
+float swH1 = request.security(syminfo.tickerid, "240", swingHighClosed(1), lookahead = barmerge.lookahead_on)
+float swH2 = request.security(syminfo.tickerid, "240", swingHighClosed(2), lookahead = barmerge.lookahead_on)
+float swL0 = request.security(syminfo.tickerid, "240", swingLowClosed(0), lookahead = barmerge.lookahead_on)
+float swL1 = request.security(syminfo.tickerid, "240", swingLowClosed(1), lookahead = barmerge.lookahead_on)
+float swL2 = request.security(syminfo.tickerid, "240", swingLowClosed(2), lookahead = barmerge.lookahead_on)
+
+// ใช้จุดกลับตัวตามจำนวนที่ตั้ง (0-3 ต่อฝั่ง)
+float sh1 = swingCount >= 1 ? swH0 : na
+float sh2 = swingCount >= 2 ? swH1 : na
+float sh3 = swingCount >= 3 ? swH2 : na
+float sl1 = swingCount >= 1 ? swL0 : na
+float sl2 = swingCount >= 2 ? swL1 : na
+float sl3 = swingCount >= 3 ? swL2 : na
+
+// ---------------------------------------------------------------------
+// ตรวจกราฟและค่าตั้งเวลา
+// ---------------------------------------------------------------------
+bool isM15 = timeframe.period == "15"
+var int startMin = parseHHMM(startThai)
+var int endMin   = parseHHMM(endThai)
+var int closeMin = parseHHMM(forceCloseThai)
+bool timesOk = startMin >= 0 and endMin >= 0 and closeMin >= 0
+bool canRun = isM15 and timesOk
+
+// ---------------------------------------------------------------------
+// หาสัญญาณ (คำนวณทุกแท่งเพื่อให้ series ต่อเนื่อง · ใช้งานเฉพาะแท่งที่ปิดแล้ว)
+// ---------------------------------------------------------------------
+float ema20 = ta.ema(close, emaPullback)
+float po = open[1]
+float pc = close[1]
+float touch = pointsToPrice(touchPoints)
+
+// เวลาไทยของจังหวะที่รู้สัญญาณ = เวลาปิดของแท่ง 15 นาที
+int thaiMin = hour(time_close, TZ) * 60 + minute(time_close, TZ)
+int dayKey = year(time_close, TZ) * 10000 + month(time_close, TZ) * 100 + dayofmonth(time_close, TZ)
+
+int s1 = useSetup1 ? setup1Signal(confirmedTrend(dirH4, dirH1), open, high, low, close, po, pc, ema20, touch) : 0
+int s3 = 0
+if useSetup3
+    levels = array.from(pdh, pdl, sh1, sl1, sh2, sl2, sh3, sl3)
+    for lv in levels
+        if s3 == 0
+            s3 := setup3Signal(lv, dirH4, setup3TrendFilter, open, high, low, close, po, pc, touch)
+int sigDir = pickSignal(s1, s3)
+
+// ---------------------------------------------------------------------
+// สถานะ
+// ---------------------------------------------------------------------
+var int usedDay = -1            // วันไทย (yyyymmdd) ที่ส่งสัญญาณไปแล้ว
+var string lastSigText = "-"
+var array<line> sigLines = array.new<line>()
+var array<label> sigLabels = array.new<label>()
+
+float slDist = pointsToPrice(slPoints)
+float tpDist = pointsToPrice(tpPoints)
+float riskUsd = slDist * lot * contract
+string riskText = "≈$" + str.tostring(riskUsd, "#.##") + " ที่ " + str.tostring(lot) + " lot"
+
+if canRun and barstate.isconfirmed and not na(time_close)
+    // ปิดไม้จำลองที่ค้างในช่วง 04:00-14:00 เวลาไทย
+    if strategy.position_size != 0 and shouldForceClose(thaiMin, closeMin, startMin)
+        strategy.close_all(comment = "ปิดตามเวลา " + forceCloseThai)
+
+    // วันละ 1 สัญญาณ ในช่วงเวลาหาสัญญาณ
+    if sigDir != 0 and usedDay != dayKey and inWindow(thaiMin, startMin, endMin)
+        usedDay := dayKey
+        string setupName = s1 != 0 ? "Setup1" : "Setup3"
+        string entryId = s1 != 0 ? "S1" : "S3"
+        string sideText = sigDir > 0 ? "BUY" : "SELL"
+        float entry = close
+        float slPrice = sigDir > 0 ? entry - slDist : entry + slDist
+        float tpPrice = sigDir > 0 ? entry + tpDist : entry - tpDist
+
+        // วาดเข้า/stop/เป้า ยาว 16 แท่ง + ป้ายชื่อ setup
+        array.push(sigLines, line.new(bar_index, entry, bar_index + 16, entry, xloc = xloc.bar_index, color = color.white, style = line.style_solid, width = 1))
+        array.push(sigLines, line.new(bar_index, slPrice, bar_index + 16, slPrice, xloc = xloc.bar_index, color = color.red, style = line.style_solid, width = 1))
+        array.push(sigLines, line.new(bar_index, tpPrice, bar_index + 16, tpPrice, xloc = xloc.bar_index, color = color.lime, style = line.style_solid, width = 1))
+        array.push(sigLabels, label.new(bar_index, sigDir > 0 ? low : high, setupName + " " + sideText, xloc = xloc.bar_index, color = sigDir > 0 ? color.lime : color.red, style = sigDir > 0 ? label.style_label_up : label.style_label_down, textcolor = sigDir > 0 ? color.black : color.white))
+        while array.size(sigLines) > MAX_SIGNALS_DRAWN * 3
+            line.delete(array.shift(sigLines))
+        while array.size(sigLabels) > MAX_SIGNALS_DRAWN
+            label.delete(array.shift(sigLabels))
+
+        string priceText = "@" + str.tostring(entry, "#.00") + " SL " + str.tostring(slPrice, "#.00") + " TP " + str.tostring(tpPrice, "#.00")
+        lastSigText := setupName + " " + sideText + " " + priceText
+        alert("GoldDaySetup " + setupName + " " + sideText + " " + syminfo.ticker + " " + priceText + " | เสี่ยง " + riskText, alert.freq_once_per_bar_close)
+
+        // จำลองเทรดสำหรับ Strategy Tester (ไม่ใช่คำสั่งจริง)
+        strategy.entry(entryId, sigDir > 0 ? strategy.long : strategy.short, qty = lot * contract)
+        strategy.exit(entryId + "-X", from_entry = entryId, loss = math.round(slDist / syminfo.mintick), profit = math.round(tpDist / syminfo.mintick))
+
+// ---------------------------------------------------------------------
+// เส้นแนว (อัปเดตในที่เดิม ไม่สร้างเส้นใหม่)
+// ---------------------------------------------------------------------
+var line pdhLine = line.new(na, na, na, na, xloc = xloc.bar_index, color = color.yellow, style = line.style_dashed)
+var line pdlLine = line.new(na, na, na, na, xloc = xloc.bar_index, color = color.yellow, style = line.style_dashed)
+var line swH0Line = line.new(na, na, na, na, xloc = xloc.bar_index, color = color.blue, style = line.style_dotted)
+var line swH1Line = line.new(na, na, na, na, xloc = xloc.bar_index, color = color.blue, style = line.style_dotted)
+var line swH2Line = line.new(na, na, na, na, xloc = xloc.bar_index, color = color.blue, style = line.style_dotted)
+var line swL0Line = line.new(na, na, na, na, xloc = xloc.bar_index, color = color.blue, style = line.style_dotted)
+var line swL1Line = line.new(na, na, na, na, xloc = xloc.bar_index, color = color.blue, style = line.style_dotted)
+var line swL2Line = line.new(na, na, na, na, xloc = xloc.bar_index, color = color.blue, style = line.style_dotted)
+
+// แนวที่ไม่มีค่า (na) ซ่อนด้วยสีโปร่งใส
+setLevel(line ln, float y, color c) =>
+    float yy = na(y) ? close : y
+    line.set_xy1(ln, bar_index - 30, yy)
+    line.set_xy2(ln, bar_index + 10, yy)
+    line.set_color(ln, na(y) ? color.new(c, 100) : c)
+    ln
+
+if barstate.islast and canRun
+    setLevel(pdhLine, pdh, color.yellow)
+    setLevel(pdlLine, pdl, color.yellow)
+    setLevel(swH0Line, sh1, color.blue)
+    setLevel(swH1Line, sh2, color.blue)
+    setLevel(swH2Line, sh3, color.blue)
+    setLevel(swL0Line, sl1, color.blue)
+    setLevel(swL1Line, sl2, color.blue)
+    setLevel(swL2Line, sl3, color.blue)
+
+// ---------------------------------------------------------------------
+// กล่องสถานะ (มุมขวาบน)
+// ---------------------------------------------------------------------
+var table statusTbl = table.new(position.top_right, 2, 6, bgcolor = color.new(color.black, 25), border_color = color.gray, border_width = 1)
+var label guardLabel = na
+
+if barstate.islast
+    table.cell(statusTbl, 0, 0, "GoldDaySetup " + syminfo.ticker, text_color = color.white)
+    table.cell(statusTbl, 1, 0, "ผู้ช่วย (ไม่ส่งออเดอร์จริง)", text_color = color.white)
+    if not isM15 or not timesOk
+        string errText = not isM15 ? "ใช้กับกราฟ 15 นาทีเท่านั้น" : "รูปแบบเวลาไม่ถูกต้อง ต้องเป็น HH:MM เช่น 14:00 หรือ 24:00"
+        table.cell(statusTbl, 0, 1, "ผิดพลาด", text_color = color.red)
+        table.cell(statusTbl, 1, 1, errText, text_color = color.red)
+        if na(guardLabel)
+            guardLabel := label.new(bar_index, high, errText, xloc = xloc.bar_index, color = color.red, style = label.style_label_down, textcolor = color.white)
+        else
+            label.set_xy(guardLabel, bar_index, high)
+    else
+        table.cell(statusTbl, 0, 1, "เทรนด์ 4h / 1h", text_color = color.white)
+        table.cell(statusTbl, 1, 1, trendText(dirH4) + " / " + trendText(dirH1), text_color = color.white)
+        table.cell(statusTbl, 0, 2, "วันนี้", text_color = color.white)
+        table.cell(statusTbl, 1, 2, usedDay == dayKey ? "ส่งสัญญาณแล้ว" : "ยังว่าง", text_color = usedDay == dayKey ? color.yellow : color.lime)
+        table.cell(statusTbl, 0, 3, "เสี่ยงต่อไม้", text_color = color.white)
+        table.cell(statusTbl, 1, 3, riskText, text_color = color.white)
+        table.cell(statusTbl, 0, 4, "สัญญาณล่าสุด", text_color = color.white)
+        table.cell(statusTbl, 1, 4, lastSigText, text_color = color.white)
+
+// ---------------------------------------------------------------------
+// ตารางทดสอบตัวเอง (มุมขวาล่าง · อ่านอย่างเดียว ไม่มีผลกับสัญญาณ)
+// ---------------------------------------------------------------------
+var table testTbl = na
+
+if selfTest and barstate.islast and na(testTbl)
+    [names, oks] = selfTestChecks()
+    int total = array.size(oks)
+    int passed = 0
+    for ok in oks
+        if ok
+            passed += 1
+    testTbl := table.new(position.bottom_right, 1, total + 2, bgcolor = color.new(color.black, 25), border_color = color.gray, border_width = 1)
+    table.cell(testTbl, 0, 0, "ทดสอบตัวเอง: ผ่าน " + str.tostring(passed) + "/" + str.tostring(total), text_color = color.white, bgcolor = passed == total ? color.new(color.green, 20) : color.new(color.red, 20))
+    if passed == total
+        table.cell(testTbl, 0, 1, "ผ่านครบ", text_color = color.lime)
+    else
+        int row = 1
+        for i = 0 to total - 1
+            if not array.get(oks, i)
+                table.cell(testTbl, 0, row, "ไม่ผ่าน: " + array.get(names, i), text_color = color.red)
+                row += 1
