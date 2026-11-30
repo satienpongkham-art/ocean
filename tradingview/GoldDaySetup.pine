@@ -14,7 +14,9 @@
 // ฟังก์ชันตรรกะล้วนด้านล่างตรงกับ mt5/GoldDaySetup/Logic.mqh ทุกสูตร
 // โหมดทดสอบตัวเองใช้ชุดค่าทดสอบเดียวกับ mt5/tests/test_logic.cpp
 // =====================================================================
-strategy("GoldDaySetup", overlay = true, pyramiding = 0, commission_type = strategy.commission.cash_per_order, commission_value = 1.5, max_lines_count = 100, max_labels_count = 50)
+// ทุนจำลอง $1000 + margin 1% (= leverage 1:100 แบบบัญชีเจ้าของ) เพื่อให้จำลอง 0.1 lot ได้
+// หมายเหตุ: บัญชีจริง $150 ที่ 1:100 เปิด 0.1 lot ไม่ได้ (ทอง 10 ออนซ์ต้องใช้เงินค้ำราว $200-400+)
+strategy("GoldDaySetup", overlay = true, initial_capital = 1000, currency = currency.USD, margin_long = 1, margin_short = 1, pyramiding = 0, commission_type = strategy.commission.cash_per_order, commission_value = 1.5, max_lines_count = 100, max_labels_count = 50)
 
 // ---------------------------------------------------------------------
 // ค่าตั้ง
@@ -183,6 +185,12 @@ htfTrendClosed() =>
     int d = trendDir(close, e, e[emaSlopeBars])
     d[1]
 
+// ข้อมูล EMA พอคำนวณเทรนด์ของแท่งที่ปิดแล้วหรือยัง (เหมือน trendOk ใน EA) · เลื่อน [1] แบบเดียวกัน
+htfTrendReady() =>
+    float e = ta.ema(close, emaTrend)
+    bool r = not na(e) and not na(e[emaSlopeBars])
+    r[1]
+
 // จุดกลับตัว 4h ตัวที่ k (0 = ล่าสุด) แบบ fractal 2 แท่ง แท่งกลาง = high[2]
 // อายุวัดจากแท่ง 4h ปัจจุบัน (ตอนใช้งานคือแท่งถัดไป จึง +1) เหมือน shift i ใน EA:
 // แท่งกลางล่าสุดที่เป็นไปได้ = shift 3 · เกิน swingLookback = ไม่ใช้ (na)
@@ -202,6 +210,9 @@ swingLowClosed(simple int k) =>
 
 int dirH4 = nz(request.security(syminfo.tickerid, "240", htfTrendClosed(), lookahead = barmerge.lookahead_on))
 int dirH1 = nz(request.security(syminfo.tickerid, "60", htfTrendClosed(), lookahead = barmerge.lookahead_on))
+bool readyH4 = request.security(syminfo.tickerid, "240", htfTrendReady(), lookahead = barmerge.lookahead_on)
+bool readyH1 = request.security(syminfo.tickerid, "60", htfTrendReady(), lookahead = barmerge.lookahead_on)
+bool trendReady = readyH4 and readyH1   // ยังไม่พร้อม = ไม่หาสัญญาณเลย (ทั้ง Setup 1 และ 3)
 float pdh = request.security(syminfo.tickerid, "D", high[1], lookahead = barmerge.lookahead_on)
 float pdl = request.security(syminfo.tickerid, "D", low[1], lookahead = barmerge.lookahead_on)
 float swH0 = request.security(syminfo.tickerid, "240", swingHighClosed(0), lookahead = barmerge.lookahead_on)
@@ -269,7 +280,7 @@ if canRun and barstate.isconfirmed and not na(time_close)
         strategy.close_all(comment = "ปิดตามเวลา " + forceCloseThai)
 
     // วันละ 1 สัญญาณ ในช่วงเวลาหาสัญญาณ
-    if sigDir != 0 and usedDay != dayKey and inWindow(thaiMin, startMin, endMin)
+    if sigDir != 0 and trendReady and usedDay != dayKey and inWindow(thaiMin, startMin, endMin)
         usedDay := dayKey
         string setupName = s1 != 0 ? "Setup1" : "Setup3"
         string entryId = s1 != 0 ? "S1" : "S3"
