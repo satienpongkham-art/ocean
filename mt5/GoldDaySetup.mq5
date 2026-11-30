@@ -1,4 +1,4 @@
-//+------------------------------------------------------------------+
+﻿//+------------------------------------------------------------------+
 //| GoldDaySetup.mq5 - ผู้ช่วยหาจุดเข้าทองคำ (XAUUSD) Setup 1 + 3     |
 //| ใช้บนกราฟ M15 เท่านั้น                                            |
 //| บัญชีจริง/demo: แจ้งเตือนอย่างเดียว ไม่เปิดและไม่ปิดออเดอร์เองเด็ดขาด |
@@ -69,6 +69,13 @@ int ParseHHMM(string s)
 datetime DayStart()
   {
    long t = (long)TimeCurrent();
+   return (datetime)(t - t % 86400);
+  }
+
+//--- เที่ยงคืนของวันตามเวลาไทย (ใช้เป็นคีย์เตือนวันละครั้ง)
+datetime ThaiDayKey()
+  {
+   long t = (long)TimeCurrent() + (long)(7 - InpServerGmtOffset) * 3600;
    return (datetime)(t - t % 86400);
   }
 
@@ -180,6 +187,7 @@ void MarkUsedToday()
   {
    g_signalDay = DayStart();
    GlobalVariableSet(g_gvName, (double)(long)DayStart());
+   GlobalVariablesFlush();
   }
 
 //+------------------------------------------------------------------+
@@ -193,9 +201,9 @@ void ForceCloseCheck()
       return;
    if(!g_isTester)
      {
-      if(g_closeAlertDay != DayStart() && HasPosition())
+      if(g_closeAlertDay != ThaiDayKey() && HasPosition())
         {
-         g_closeAlertDay = DayStart();
+         g_closeAlertDay = ThaiDayKey();
          Notify("[GoldDaySetup] ถึงเวลา " + InpForceCloseThai + " แล้ว ควรปิดออเดอร์ทองที่ค้างอยู่ (day trade)");
         }
       return;
@@ -485,14 +493,13 @@ void RefreshPanel(double plMoney, double plPoints)
   {
    string modeText = g_isTester ? "ทดสอบย้อนหลัง (จำลองเทรด)" : "ผู้ช่วย (ไม่เปิดออเดอร์เอง)";
    string usedText = UsedToday() ? "ใช้ไม้แล้ว" : "ยังว่าง";
-   string marginText = "คำนวณเงินค้ำไม่ได้";
+   string marginText = "คำนวณเงินค้ำไม่ได้\nlot สูงสุดที่เปิดได้: -";
    double req = 0.0, freeM = 0.0, maxLot = 0.0;
    if(MarginInfo(req, freeM, maxLot))
      {
-      if(freeM < req)
-         marginText = MarginWarning(req, freeM, maxLot);
-      else
-         marginText = StringFormat("เงินค้ำ %s lot: $%.2f (ว่าง $%.2f)", LotText(), req, freeM);
+      marginText = StringFormat("เงินค้ำ %s lot: $%.2f / ว่าง $%.2f", LotText(), req, freeM)
+                   + "\nlot สูงสุดที่เปิดได้: " + DoubleToString(maxLot, 2)
+                   + ((freeM < req) ? " (ไม่พอ!)" : "");
      }
    string txt = "GoldDaySetup " + _Symbol + "\n"
                 + "โหมด: " + modeText + "\n"
