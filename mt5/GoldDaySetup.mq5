@@ -42,7 +42,7 @@ int      g_startMin = 0, g_endMin = 0, g_closeMin = 0;
 bool     g_isTester = false;
 bool     g_showPanel = true;
 datetime g_lastM15Bar = 0, g_lvlD1Time = 0, g_lvlH4Time = 0, g_lastSecond = 0;
-datetime g_marginAlertDay = 0, g_tpAlertDay = 0, g_slAlertDay = 0, g_closeAlertDay = 0;
+datetime g_signalDay = 0, g_tpAlertDay = 0, g_slAlertDay = 0, g_closeAlertDay = 0;
 int      g_trendH4 = 0, g_trendH1 = 0;
 double   g_levels[];
 string   g_gvName = "";
@@ -153,13 +153,16 @@ bool ScanTodayDeals(bool &hadEntry, double &plMoney, double &plPoints)
 
 //+------------------------------------------------------------------+
 //| วันนี้ใช้ไม้ไปแล้วหรือยัง                                         |
-//| จริง/demo: ส่งสัญญาณแล้ววันนี้ (GlobalVariable) หรือผู้ใช้เปิดไม้   |
+//| ทั้งสองแบบ: ส่งสัญญาณแล้ววันนี้ (g_signalDay ในหน่วยความจำ)        |
+//| จริง/demo: หรือส่งสัญญาณแล้ว (GlobalVariable รอดการรีสตาร์ต) หรือผู้ใช้เปิดไม้ |
 //|            บน _Symbol วันนี้ (deal เข้า) หรือยังมีไม้ค้าง (ทุก magic) |
 //| Tester   : deal เข้า/ไม้ค้างของไม้จำลอง (InpMagic)                 |
 //| อ่านประวัติไม่ได้ = ถือว่าใช้แล้ว เพื่อความปลอดภัย                  |
 //+------------------------------------------------------------------+
 bool UsedToday()
   {
+   if(g_signalDay == DayStart())
+      return true;
    if(!g_isTester && GlobalVariableCheck(g_gvName) &&
       (long)GlobalVariableGet(g_gvName) == (long)DayStart())
       return true;
@@ -172,8 +175,10 @@ bool UsedToday()
    return hadEntry;
   }
 
+//--- เรียกหลังส่งสัญญาณทุกครั้ง ทั้งบัญชีจริงและ Tester (1 สัญญาณต่อวัน)
 void MarkUsedToday()
   {
+   g_signalDay = DayStart();
    GlobalVariableSet(g_gvName, (double)(long)DayStart());
   }
 
@@ -329,14 +334,14 @@ bool UpdateLevels()
 
 //+------------------------------------------------------------------+
 //| จำลองเทรดใน Strategy Tester เท่านั้น (บัญชีจริง/demo ออกทันที)      |
-//| คืน false เฉพาะกรณีเงินไม่พอค้ำ: ไม่ mark วันนี้ว่าใช้แล้ว เพื่อให้ |
-//| เงินพอเมื่อไรยังเทรดได้ในวันเดียวกัน · แจ้งเตือนวันละครั้ง         |
-//| กรณีอื่น (lot ไม่ตรง / stop ใกล้เกิน / ส่งคำสั่งไม่ผ่าน) คืน true  |
+//| วันนั้นถูก mark ว่าใช้แล้วก่อนเรียกเสมอ: ถ้าเปิดไม่ได้ (lot ไม่ตรง / |
+//| เงินค้ำไม่พอ / stop ใกล้เกิน / ส่งคำสั่งไม่ผ่าน) วันนั้นจบที่สัญญาณ  |
+//| + บันทึกเหตุผล ไม่ลองใหม่ในแท่งถัดไป                               |
 //+------------------------------------------------------------------+
-bool SimulateTrade(int dir, double entry, double sl, double tp, string setupName)
+void SimulateTrade(int dir, double entry, double sl, double tp, string setupName)
   {
    if(!g_isTester)
-      return true; // ผู้ช่วยเท่านั้น: ไม่ส่งคำสั่งบนบัญชีจริง/demo
+      return; // ผู้ช่วยเท่านั้น: ไม่ส่งคำสั่งบนบัญชีจริง/demo
 
    // lot มาจาก InpLot เท่านั้น: ปัดตามขั้นของโบรก ถ้าไม่ตรง InpLot = ไม่เปิด
    double step = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
@@ -348,7 +353,7 @@ bool SimulateTrade(int dir, double entry, double sl, double tp, string setupName
      {
       PrintFormat("[GoldDaySetup] ไม่เปิดไม้: lot ที่โบรกยอม (%.8g) ไม่ตรงกับ %.8g (min %.8g step %.8g max %.8g)",
                   lot, InpLot, vmin, step, vmax);
-      return true;
+      return;
      }
 
    double margin = 0.0;
@@ -356,12 +361,9 @@ bool SimulateTrade(int dir, double entry, double sl, double tp, string setupName
    if(!OrderCalcMargin(orderType, _Symbol, lot, entry, margin) ||
       margin > AccountInfoDouble(ACCOUNT_MARGIN_FREE))
      {
-      if(g_marginAlertDay != DayStart())
-        {
-         g_marginAlertDay = DayStart();
-         Notify("[GoldDaySetup] เงินไม่พอค้ำออเดอร์ " + LotText() + " lot ไม่เปิดไม้นี้");
-        }
-      return false;
+      PrintFormat("[GoldDaySetup] ไม่เปิดไม้: เงินไม่พอค้ำออเดอร์ %s lot (ต้องใช้ $%.2f มี $%.2f)",
+                  LotText(), margin, AccountInfoDouble(ACCOUNT_MARGIN_FREE));
+      return;
      }
 
    // ระยะ stop ขั้นต่ำของโบรก (วัดจากฝั่งราคาที่ใช้ปิด จึงหัก spread) · ไม่แก้ระยะ stop เอง
@@ -370,12 +372,12 @@ bool SimulateTrade(int dir, double entry, double sl, double tp, string setupName
    if(PointsToPrice(InpSLPoints) - spread < minDist || PointsToPrice(InpTPPoints) < minDist)
      {
       PrintFormat("[GoldDaySetup] ไม่เปิดไม้: stop/เป้าใกล้กว่าระยะขั้นต่ำที่โบรกยอม (%.5f)", minDist);
-      return true;
+      return;
      }
    if(sl <= 0.0 || tp <= 0.0)
      {
       Print("[GoldDaySetup] ไม่เปิดไม้: ไม่มี stop loss หรือ take profit");
-      return true;
+      return;
      }
 
    string comment = "GDS " + setupName;
@@ -384,7 +386,6 @@ bool SimulateTrade(int dir, double entry, double sl, double tp, string setupName
    uint rc = trade.ResultRetcode();
    if(!ok || (rc != TRADE_RETCODE_DONE && rc != TRADE_RETCODE_PLACED))
       PrintFormat("[GoldDaySetup] ส่งคำสั่งไม่สำเร็จ retcode=%u %s", rc, trade.ResultRetcodeDescription());
-   return true;
   }
 
 //--- เจอสัญญาณ: วาด แจ้งเตือน (ส่งเสมอแม้เงินค้ำไม่พอ) และจำลองเทรดถ้าอยู่ใน Tester
@@ -408,10 +409,10 @@ void ExecuteSignal(int dir, string setupName)
    if(MarginInfo(req, freeM, maxLot) && freeM < req)
       msg += "\n" + MarginWarning(req, freeM, maxLot);
    Notify(msg);
+   MarkUsedToday(); // ทุกกรณี ทั้งจริงและ Tester: วันนี้จบที่สัญญาณนี้ (แม้เงินค้ำไม่พอ)
 
-   if(g_isTester && !SimulateTrade(dir, entry, sl, tp, setupName))
-      return; // Tester + เงินไม่พอค้ำ: ไม่ mark วันนี้
-   MarkUsedToday();
+   if(g_isTester)
+      SimulateTrade(dir, entry, sl, tp, setupName);
   }
 
 //+------------------------------------------------------------------+
@@ -550,7 +551,7 @@ int OnInit()
    g_lvlD1Time = 0;
    g_lvlH4Time = 0;
    g_lastSecond = 0;
-   g_marginAlertDay = 0;
+   g_signalDay = 0;
    g_tpAlertDay = 0;
    g_slAlertDay = 0;
    g_closeAlertDay = 0;
