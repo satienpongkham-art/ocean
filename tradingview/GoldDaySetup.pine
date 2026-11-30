@@ -15,8 +15,9 @@
 // โหมดทดสอบตัวเองใช้ชุดค่าทดสอบเดียวกับ mt5/tests/test_logic.cpp
 // =====================================================================
 // ทุนจำลอง $1000 + margin 1% (= leverage 1:100 แบบบัญชีเจ้าของ) เพื่อให้จำลอง 0.1 lot ได้
-// หมายเหตุ: บัญชีจริง $150 ที่ 1:100 เปิด 0.1 lot ไม่ได้ (ทอง 10 ออนซ์ต้องใช้เงินค้ำราว $200-400+)
-strategy("GoldDaySetup", overlay = true, initial_capital = 1000, currency = currency.USD, margin_long = 1, margin_short = 1, pyramiding = 0, commission_type = strategy.commission.cash_per_order, commission_value = 1.5, max_lines_count = 100, max_labels_count = 50)
+// หมายเหตุ: บัญชีจริง $150 ที่ 1:100 เปิด 0.1 lot ไม่ได้ (margin 0.1 lot ที่ 1:100 ≈ ราคาทอง × 10 ÷ 100 เช่นทอง $3,600-5,000 ≈ $360-500)
+// ค่าคอมมิชชัน $0.15 ต่อออนซ์ต่อออเดอร์ (0.1 lot = 10 ออนซ์ = $1.5 ต่อออเดอร์) ≈ สเปรด $0.30 ไป-กลับ คิดตามขนาดไม้ ไม่ว่า lot เท่าไรอัตราชนะเสมอทุนก็ราว 35%
+strategy("GoldDaySetup", overlay = true, initial_capital = 1000, currency = currency.USD, margin_long = 1, margin_short = 1, pyramiding = 0, commission_type = strategy.commission.cash_per_contract, commission_value = 0.15, max_lines_count = 100, max_labels_count = 50)
 
 // ---------------------------------------------------------------------
 // ค่าตั้ง
@@ -277,7 +278,7 @@ string riskText = "≈$" + str.tostring(riskUsd, "#.##") + " ที่ " + str.t
 if canRun and barstate.isconfirmed and not na(time_close)
     // ปิดไม้จำลองที่ค้างในช่วง 04:00-14:00 เวลาไทย
     if strategy.position_size != 0 and shouldForceClose(thaiMin, closeMin, startMin)
-        strategy.close_all(comment = "ปิดตามเวลา " + forceCloseThai)
+        strategy.close_all(comment = "ปิดตามเวลา " + forceCloseThai, immediately = true)
 
     // วันละ 1 สัญญาณ ในช่วงเวลาหาสัญญาณ
     if sigDir != 0 and trendReady and usedDay != dayKey and inWindow(thaiMin, startMin, endMin)
