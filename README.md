@@ -54,3 +54,7 @@
 - รันในเครื่อง: `python3 -m http.server` แล้วเปิด `http://localhost:8000`
 - แบบร่างการออกแบบ: `docs/superpowers/specs/2026-11-15-aia-advisor-app-design.md`
 - ควิซแมวเดิมย้ายไปที่ `cat-quiz.html`
+
+## ผู้ช่วยเทรดทองบน MT5
+
+ผู้ช่วยแจ้งเตือนจุดเข้าทองคำ (ไม่ใช่ส่วนหนึ่งของเว็บแอปนี้) → ดู [mt5/README.md](mt5/README.md)
