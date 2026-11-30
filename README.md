@@ -58,3 +58,5 @@
 ## ผู้ช่วยเทรดทองบน MT5
 
 ผู้ช่วยแจ้งเตือนจุดเข้าทองคำ (ไม่ใช่ส่วนหนึ่งของเว็บแอปนี้) → ดู [mt5/README.md](mt5/README.md)
+
+เวอร์ชัน TradingView (ใช้ผ่านมือถือ) → ดู [tradingview/README.md](tradingview/README.md)
