@@ -10,6 +10,10 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-30-gold-day-setup-ea-design.md`
 
+## Amendment 1 (2026-11-30, user decision — overrides Task 3/4 text below)
+
+Assistant-only: no orders or closes on live/demo accounts. `InpMode`/`GDS_MODE` removed. Order/close/margin-gate code runs only when `MQLInfoInteger(MQL_TESTER)` (simulated trades for statistics). Live "used today" = signal already sent today OR user opened any position on the symbol today. Panel adds: required margin for InpLot, free margin, max affordable lot, $ risk at stop, today's P/L in $ and points (from user's deals); alerts at +TP/−SL points per day and at 04:00 Thai if a position is still open (no auto-close live). InpLot default stays 0.1. Owner's account leverage 1:100. README must describe assistant usage (user places trades manually) and the margin issue.
+
 ## Global Constraints
 
 - Symbol: chart symbol (XAUUSD or broker variant); EA must be attached to an M15 chart (refuse to init otherwise).
