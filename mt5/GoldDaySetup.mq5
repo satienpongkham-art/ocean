@@ -1,24 +1,19 @@
 //+------------------------------------------------------------------+
-//| GoldDaySetup.mq5 - EA หาจุดเข้าทองคำ (XAUUSD) Setup 1 + Setup 3   |
-//| ใช้บนกราฟ M15 เท่านั้น · โหมดแจ้งเตือน หรือเปิดออเดอร์เอง         |
+//| GoldDaySetup.mq5 - ผู้ช่วยหาจุดเข้าทองคำ (XAUUSD) Setup 1 + 3     |
+//| ใช้บนกราฟ M15 เท่านั้น                                            |
+//| บัญชีจริง/demo: แจ้งเตือนอย่างเดียว ไม่เปิดและไม่ปิดออเดอร์เองเด็ดขาด |
+//| Strategy Tester: จำลองเทรด (magic) เพื่อเก็บสถิติเท่านั้น          |
 //| 1 จุด = ราคาขยับ $0.01 เสมอ (ไม่ขึ้นกับจำนวนทศนิยมของโบรก)        |
 //+------------------------------------------------------------------+
 #property copyright   "GoldDaySetup"
 #property version     "1.00"
-#property description "หาจุดเข้าทองคำ Setup 1 (ย่อตามเทรนด์) + Setup 3 (เด้งแนว) วันละ 1 ไม้"
+#property description "ผู้ช่วยหาจุดเข้าทองคำ Setup 1 (ย่อตามเทรนด์) + Setup 3 (เด้งแนว) วันละ 1 สัญญาณ · ไม่เปิดออเดอร์เอง"
 
 #include <Trade\Trade.mqh>
 #include "GoldDaySetup/Logic.mqh"
 #include "GoldDaySetup/Chart.mqh"
 
-enum GDS_MODE
-  {
-   MODE_ALERT_ONLY = 0, // แจ้งเตือนอย่างเดียว
-   MODE_AUTO_TRADE = 1  // เปิดออเดอร์เอง
-  };
-
-input GDS_MODE InpMode              = MODE_ALERT_ONLY; // โหมดการทำงาน
-input double   InpLot               = 0.1;      // ขนาด lot ต่อไม้ (ล็อกตายตัว)
+input double   InpLot               = 0.1;      // lot ที่ใช้คำนวณความเสี่ยงและเงินค้ำ (Tester ใช้จำลองเทรด)
 input int      InpSLPoints          = 500;      // Stop loss (จุด · 1 จุด = $0.01)
 input int      InpTPPoints          = 1000;     // Take profit (จุด · 1 จุด = $0.01)
 input bool     InpUseSetup1         = true;     // ใช้ Setup 1 (เข้าตามเทรนด์ตอนราคาย่อ)
@@ -30,27 +25,24 @@ input int      InpEmaPullback       = 20;       // EMA จุดย่อบน�
 input int      InpTouchPoints       = 100;      // ระยะที่ถือว่า "แตะ" EMA/แนว (จุด)
 input string   InpStartThai         = "14:00";  // เริ่มหาสัญญาณ (เวลาไทย HH:MM)
 input string   InpEndThai           = "24:00";  // หยุดหาสัญญาณ (เวลาไทย HH:MM)
-input string   InpForceCloseThai    = "04:00";  // ปิดออเดอร์ที่ค้างทั้งหมด (เวลาไทย HH:MM)
+input string   InpForceCloseThai    = "04:00";  // เวลาเตือนให้ปิดออเดอร์ที่ค้าง (เวลาไทย HH:MM)
 input int      InpServerGmtOffset   = 2;        // เวลาเซิร์ฟเวอร์โบรกห่างจาก GMT (ชั่วโมง)
 input int      InpMaxSpreadPoints   = 50;       // ข้ามสัญญาณเมื่อ spread เกิน (จุด)
 input int      InpSwingLookback     = 50;       // หาจุดกลับตัว 4h ย้อนหลังกี่แท่ง
 input int      InpSwingCount        = 3;        // จำนวนจุดกลับตัว 4h ล่าสุดที่ใช้ (ต่อฝั่ง)
 input bool     InpPush              = true;     // ส่ง push เข้าแอป MT5 บนมือถือ
-input long     InpMagic             = 26113001; // Magic number แยกออเดอร์ของ EA นี้
+input long     InpMagic             = 26113001; // Magic number ของไม้จำลองใน Strategy Tester
 
 //--- state
-CTrade   trade;
+CTrade   trade;                       // ใช้ส่งคำสั่งเฉพาะใน Strategy Tester เท่านั้น
 int      g_hEmaH4  = INVALID_HANDLE;
 int      g_hEmaH1  = INVALID_HANDLE;
 int      g_hEmaM15 = INVALID_HANDLE;
 int      g_startMin = 0, g_endMin = 0, g_closeMin = 0;
-GDS_MODE g_mode = MODE_ALERT_ONLY;     // โหมดที่ใช้จริง (Tester = เปิดออเดอร์เองเสมอ)
 bool     g_isTester = false;
 bool     g_showPanel = true;
-datetime g_lastM15Bar = 0;
-datetime g_lvlD1Time = 0, g_lvlH4Time = 0;
-datetime g_lastPanel = 0;
-datetime g_marginAlertDay = 0;
+datetime g_lastM15Bar = 0, g_lvlD1Time = 0, g_lvlH4Time = 0, g_lastSecond = 0;
+datetime g_marginAlertDay = 0, g_tpAlertDay = 0, g_slAlertDay = 0, g_closeAlertDay = 0;
 int      g_trendH4 = 0, g_trendH1 = 0;
 double   g_levels[];
 string   g_gvName = "";
@@ -94,6 +86,10 @@ int SpreadPoints()
    return (int)MathRound(SymbolInfoInteger(_Symbol, SYMBOL_SPREAD) * _Point / 0.01);
   }
 
+double ContractSize() { return SymbolInfoDouble(_Symbol, SYMBOL_TRADE_CONTRACT_SIZE); }
+
+string LotText() { return DoubleToString(InpLot, 2); }
+
 //--- แจ้งเตือนใน MT5 + push (ไม่ส่ง push ใน Strategy Tester)
 void Notify(string msg)
   {
@@ -102,35 +98,35 @@ void Notify(string msg)
       SendNotification(msg);
   }
 
-//--- ตำแหน่งที่เลือกอยู่ (PositionGetTicket แล้ว) เป็นของ EA นี้บนสัญลักษณ์นี้หรือไม่
-bool SelectedPositionIsOwn()
-  {
-   return (PositionGetString(POSITION_SYMBOL) == _Symbol &&
-           PositionGetInteger(POSITION_MAGIC) == InpMagic);
-  }
+//--- บัญชีจริง/demo นับไม้ของผู้ใช้ทุก magic · Tester นับเฉพาะไม้จำลอง (InpMagic)
+bool MagicCounts(long magic) { return (!g_isTester || magic == InpMagic); }
 
-bool HasOwnPosition()
+bool HasPosition()
   {
    for(int i = PositionsTotal() - 1; i >= 0; i--)
      {
       ulong ticket = PositionGetTicket(i);
       if(ticket == 0)
          continue;
-      if(SelectedPositionIsOwn())
+      if(PositionGetString(POSITION_SYMBOL) == _Symbol && MagicCounts(PositionGetInteger(POSITION_MAGIC)))
          return true;
      }
    return false;
   }
 
 //+------------------------------------------------------------------+
-//| อ่าน deal ของวันนี้ (magic + symbol): มีไม้เข้าแล้วไหม และกำไรรวม  |
+//| อ่าน deal ของวันนี้บน _Symbol: มีไม้เข้าแล้วไหม และกำไร/ขาดทุน     |
+//| ที่ปิดแล้ว (OUT/INOUT) เป็นเงิน และเป็นจุด                          |
+//| จุด = Σ profit / (volume * contractSize * 0.01)                   |
 //+------------------------------------------------------------------+
-bool ScanTodayDeals(bool &hadEntry, double &pl)
+bool ScanTodayDeals(bool &hadEntry, double &plMoney, double &plPoints)
   {
    hadEntry = false;
-   pl = 0.0;
+   plMoney = 0.0;
+   plPoints = 0.0;
    if(!HistorySelect(DayStart(), TimeCurrent()))
       return false;
+   double cs = ContractSize();
    int n = HistoryDealsTotal();
    for(int i = 0; i < n; i++)
      {
@@ -139,37 +135,41 @@ bool ScanTodayDeals(bool &hadEntry, double &pl)
          continue;
       if(HistoryDealGetString(deal, DEAL_SYMBOL) != _Symbol)
          continue;
-      if(HistoryDealGetInteger(deal, DEAL_MAGIC) != InpMagic)
+      if(!MagicCounts(HistoryDealGetInteger(deal, DEAL_MAGIC)))
          continue;
-      if((ENUM_DEAL_ENTRY)HistoryDealGetInteger(deal, DEAL_ENTRY) == DEAL_ENTRY_IN)
+      ENUM_DEAL_ENTRY e = (ENUM_DEAL_ENTRY)HistoryDealGetInteger(deal, DEAL_ENTRY);
+      if(e == DEAL_ENTRY_IN || e == DEAL_ENTRY_INOUT)
          hadEntry = true;
-      pl += HistoryDealGetDouble(deal, DEAL_PROFIT)
-            + HistoryDealGetDouble(deal, DEAL_SWAP)
-            + HistoryDealGetDouble(deal, DEAL_COMMISSION);
+      if(e != DEAL_ENTRY_OUT && e != DEAL_ENTRY_INOUT)
+         continue;
+      double profit = HistoryDealGetDouble(deal, DEAL_PROFIT);
+      double vol = HistoryDealGetDouble(deal, DEAL_VOLUME);
+      plMoney += profit + HistoryDealGetDouble(deal, DEAL_SWAP) + HistoryDealGetDouble(deal, DEAL_COMMISSION);
+      if(vol > 0.0 && cs > 0.0)
+         plPoints += profit / (vol * cs * 0.01);
      }
    return true;
   }
 
 //+------------------------------------------------------------------+
 //| วันนี้ใช้ไม้ไปแล้วหรือยัง                                         |
-//| AUTO : มี deal เข้าของ EA นี้วันนี้ หรือยังมีไม้ของ EA นี้ค้างอยู่ |
-//|        (รวมไม้ที่เปิดตั้งแต่วันก่อน) · อ่านประวัติไม่ได้ = ถือว่าใช้แล้ว |
-//| ALERT: GlobalVariable GDS_<symbol>_lastSignalDay == วันนี้         |
+//| จริง/demo: ส่งสัญญาณแล้ววันนี้ (GlobalVariable) หรือผู้ใช้เปิดไม้   |
+//|            บน _Symbol วันนี้ (deal เข้า) หรือยังมีไม้ค้าง (ทุก magic) |
+//| Tester   : deal เข้า/ไม้ค้างของไม้จำลอง (InpMagic)                 |
+//| อ่านประวัติไม่ได้ = ถือว่าใช้แล้ว เพื่อความปลอดภัย                  |
 //+------------------------------------------------------------------+
 bool UsedToday()
   {
-   if(g_mode == MODE_AUTO_TRADE)
-     {
-      if(HasOwnPosition())
-         return true;
-      bool hadEntry = false;
-      double pl = 0.0;
-      if(!ScanTodayDeals(hadEntry, pl))
-         return true;
-      return hadEntry;
-     }
-   return (GlobalVariableCheck(g_gvName) &&
-           (long)GlobalVariableGet(g_gvName) == (long)DayStart());
+   if(!g_isTester && GlobalVariableCheck(g_gvName) &&
+      (long)GlobalVariableGet(g_gvName) == (long)DayStart())
+      return true;
+   if(HasPosition())
+      return true;
+   bool hadEntry = false;
+   double plMoney = 0.0, plPoints = 0.0;
+   if(!ScanTodayDeals(hadEntry, plMoney, plPoints))
+      return true;
+   return hadEntry;
   }
 
 void MarkUsedToday()
@@ -178,21 +178,79 @@ void MarkUsedToday()
   }
 
 //+------------------------------------------------------------------+
-//| ปิดไม้ของ EA นี้ทั้งหมดเมื่ออยู่ในช่วงบังคับปิด (04:00-14:00 ไทย)  |
+//| ช่วงบังคับปิด (04:00-14:00 ไทย)                                   |
+//| จริง/demo: ไม่ปิดอะไรเอง · ถ้าผู้ใช้มีไม้ทองค้าง เตือนวันละครั้ง     |
+//| Tester   : ปิดไม้จำลองของ EA นี้ (symbol + InpMagic)               |
 //+------------------------------------------------------------------+
 void ForceCloseCheck()
   {
    if(!ShouldForceClose(ThaiNow(), g_closeMin, g_startMin))
       return;
+   if(!g_isTester)
+     {
+      if(g_closeAlertDay != DayStart() && HasPosition())
+        {
+         g_closeAlertDay = DayStart();
+         Notify("[GoldDaySetup] ถึงเวลา " + InpForceCloseThai + " แล้ว ควรปิดออเดอร์ทองที่ค้างอยู่ (day trade)");
+        }
+      return;
+     }
    for(int i = PositionsTotal() - 1; i >= 0; i--)
      {
       ulong ticket = PositionGetTicket(i);
-      if(ticket == 0 || !SelectedPositionIsOwn())
+      if(ticket == 0 || PositionGetString(POSITION_SYMBOL) != _Symbol ||
+         PositionGetInteger(POSITION_MAGIC) != InpMagic)
          continue;
       if(trade.PositionClose(ticket))
-         PrintFormat("[GoldDaySetup] ปิดออเดอร์ #%I64u ตามเวลาบังคับปิด", ticket);
+         PrintFormat("[GoldDaySetup] ปิดไม้จำลอง #%I64u ตามเวลาบังคับปิด", ticket);
       else
-         PrintFormat("[GoldDaySetup] ปิดออเดอร์ #%I64u ไม่สำเร็จ retcode=%u", ticket, trade.ResultRetcode());
+         PrintFormat("[GoldDaySetup] ปิดไม้จำลอง #%I64u ไม่สำเร็จ retcode=%u", ticket, trade.ResultRetcode());
+     }
+  }
+
+//--- เงินค้ำที่ต้องใช้สำหรับ InpLot, เงินค้ำว่าง, lot สูงสุดที่เปิดได้ (ที่ราคา ask)
+bool MarginInfo(double &req, double &freeM, double &maxLot)
+  {
+   req = 0.0;
+   maxLot = 0.0;
+   freeM = AccountInfoDouble(ACCOUNT_MARGIN_FREE);
+   double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+   double per1 = 0.0;
+   if(ask <= 0.0 || !OrderCalcMargin(ORDER_TYPE_BUY, _Symbol, InpLot, ask, req) ||
+      !OrderCalcMargin(ORDER_TYPE_BUY, _Symbol, 1.0, ask, per1))
+      return false;
+   double step = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
+   if(per1 > 0.0 && step > 0.0 && freeM > 0.0)
+      maxLot = MathFloor(freeM / per1 / step + 1e-9) * step;
+   return true;
+  }
+
+string MarginWarning(double req, double freeM, double maxLot)
+  {
+   return StringFormat("เงินค้ำไม่พอสำหรับ %s lot (ต้องใช้ $%.2f มี $%.2f) เปิดได้สูงสุด %s lot",
+                       LotText(), req, freeM, DoubleToString(maxLot, 2));
+  }
+
+string RiskLine()
+  {
+   double risk = PointsToPrice(InpSLPoints) * InpLot * ContractSize();
+   return StringFormat("ถ้าโดน stop เสีย ≈ $%.2f ที่ %s lot", risk, LotText());
+  }
+
+//--- เตือนเมื่อกำไร/ขาดทุนของวันถึงเป้าหรือครบ stop (วันละครั้งต่อแบบ)
+//    เผื่อ 0.5 จุดสำหรับเศษทศนิยมเมื่อปิดตรงราคา TP/SL พอดี
+void CheckDailyLimits(double plPoints)
+  {
+   datetime day = DayStart();
+   if(plPoints >= InpTPPoints - 0.5 && g_tpAlertDay != day)
+     {
+      g_tpAlertDay = day;
+      Notify(StringFormat("[GoldDaySetup] ถึงเป้ากำไร %d จุดแล้ว หยุดเทรดวันนี้", InpTPPoints));
+     }
+   if(plPoints <= -InpSLPoints + 0.5 && g_slAlertDay != day)
+     {
+      g_slAlertDay = day;
+      Notify(StringFormat("[GoldDaySetup] ขาดทุนครบ %d จุดแล้ว หยุดเทรดวันนี้", InpSLPoints));
      }
   }
 
@@ -270,13 +328,16 @@ bool UpdateLevels()
   }
 
 //+------------------------------------------------------------------+
-//| เปิดออเดอร์ (โหมด AUTO)                                           |
+//| จำลองเทรดใน Strategy Tester เท่านั้น (บัญชีจริง/demo ออกทันที)      |
 //| คืน false เฉพาะกรณีเงินไม่พอค้ำ: ไม่ mark วันนี้ว่าใช้แล้ว เพื่อให้ |
-//| ฝากเงินเพิ่มแล้วยังเทรดได้ในวันเดียวกัน · แจ้งเตือนวันละครั้ง      |
+//| เงินพอเมื่อไรยังเทรดได้ในวันเดียวกัน · แจ้งเตือนวันละครั้ง         |
 //| กรณีอื่น (lot ไม่ตรง / stop ใกล้เกิน / ส่งคำสั่งไม่ผ่าน) คืน true  |
 //+------------------------------------------------------------------+
-bool OpenTrade(int dir, double entry, double sl, double tp, string setupName)
+bool SimulateTrade(int dir, double entry, double sl, double tp, string setupName)
   {
+   if(!g_isTester)
+      return true; // ผู้ช่วยเท่านั้น: ไม่ส่งคำสั่งบนบัญชีจริง/demo
+
    // lot มาจาก InpLot เท่านั้น: ปัดตามขั้นของโบรก ถ้าไม่ตรง InpLot = ไม่เปิด
    double step = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
    double vmin = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
@@ -298,9 +359,8 @@ bool OpenTrade(int dir, double entry, double sl, double tp, string setupName)
       if(g_marginAlertDay != DayStart())
         {
          g_marginAlertDay = DayStart();
-         Notify("[GoldDaySetup] เงินไม่พอค้ำออเดอร์ " + DoubleToString(InpLot, 2) + " lot ไม่เปิดไม้นี้");
+         Notify("[GoldDaySetup] เงินไม่พอค้ำออเดอร์ " + LotText() + " lot ไม่เปิดไม้นี้");
         }
-      PrintFormat("[GoldDaySetup] เงินไม่พอค้ำ: ต้องใช้ %.2f มีอยู่ %.2f", margin, AccountInfoDouble(ACCOUNT_MARGIN_FREE));
       return false;
      }
 
@@ -327,7 +387,7 @@ bool OpenTrade(int dir, double entry, double sl, double tp, string setupName)
    return true;
   }
 
-//--- เจอสัญญาณ: วาด แจ้งเตือน และ (โหมด AUTO) เปิดออเดอร์
+//--- เจอสัญญาณ: วาด แจ้งเตือน (ส่งเสมอแม้เงินค้ำไม่พอ) และจำลองเทรดถ้าอยู่ใน Tester
 void ExecuteSignal(int dir, string setupName)
   {
    double entry = (dir > 0) ? SymbolInfoDouble(_Symbol, SYMBOL_ASK) : SymbolInfoDouble(_Symbol, SYMBOL_BID);
@@ -343,17 +403,21 @@ void ExecuteSignal(int dir, string setupName)
                              setupName, (dir > 0) ? "BUY" : "SELL", _Symbol,
                              DoubleToString(entry, _Digits), DoubleToString(sl, _Digits),
                              DoubleToString(tp, _Digits));
+   msg += "\n" + RiskLine();
+   double req = 0.0, freeM = 0.0, maxLot = 0.0;
+   if(MarginInfo(req, freeM, maxLot) && freeM < req)
+      msg += "\n" + MarginWarning(req, freeM, maxLot);
    Notify(msg);
 
-   if(g_mode == MODE_AUTO_TRADE && !OpenTrade(dir, entry, sl, tp, setupName))
-      return; // เงินไม่พอค้ำ: ไม่ mark วันนี้
+   if(g_isTester && !SimulateTrade(dir, entry, sl, tp, setupName))
+      return; // Tester + เงินไม่พอค้ำ: ไม่ mark วันนี้
    MarkUsedToday();
   }
 
 //+------------------------------------------------------------------+
 //| ทำงานครั้งเดียวต่อแท่ง M15 ใหม่                                   |
 //| firstBar = แท่งแรกหลังใส่ EA: อัปเดตเทรนด์/แนวอย่างเดียว ไม่หา      |
-//| สัญญาณ (กันเข้าไม้ช้ากลางแท่งเมื่อใส่ EA ระหว่างแท่ง)              |
+//| สัญญาณ (กันแจ้งเตือนช้ากลางแท่งเมื่อใส่ EA ระหว่างแท่ง)            |
 //+------------------------------------------------------------------+
 void OnNewBar(bool firstBar)
   {
@@ -416,22 +480,28 @@ string TrendText(int d)
    return "ไม่มีเทรนด์";
   }
 
-void RefreshPanel()
+void RefreshPanel(double plMoney, double plPoints)
   {
-   bool hadEntry = false;
-   double pl = 0.0;
-   ScanTodayDeals(hadEntry, pl);
-   string modeText = (g_mode == MODE_AUTO_TRADE) ? "เปิดออเดอร์เอง" : "แจ้งเตือนอย่างเดียว";
-   if(g_isTester)
-      modeText += " (Strategy Tester)";
+   string modeText = g_isTester ? "ทดสอบย้อนหลัง (จำลองเทรด)" : "ผู้ช่วย (ไม่เปิดออเดอร์เอง)";
    string usedText = UsedToday() ? "ใช้ไม้แล้ว" : "ยังว่าง";
+   string marginText = "คำนวณเงินค้ำไม่ได้";
+   double req = 0.0, freeM = 0.0, maxLot = 0.0;
+   if(MarginInfo(req, freeM, maxLot))
+     {
+      if(freeM < req)
+         marginText = MarginWarning(req, freeM, maxLot);
+      else
+         marginText = StringFormat("เงินค้ำ %s lot: $%.2f (ว่าง $%.2f)", LotText(), req, freeM);
+     }
    string txt = "GoldDaySetup " + _Symbol + "\n"
-                + "เทรนด์ 4h: " + TrendText(g_trendH4) + " | 1h: " + TrendText(g_trendH1) + "\n"
                 + "โหมด: " + modeText + "\n"
+                + "เทรนด์ 4h: " + TrendText(g_trendH4) + " | 1h: " + TrendText(g_trendH1) + "\n"
                 + "วันนี้: " + usedText + "\n"
                 + "Spread: " + IntegerToString(SpreadPoints()) + " จุด (สูงสุด "
                 + IntegerToString(InpMaxSpreadPoints) + ")\n"
-                + "กำไร/ขาดทุนวันนี้: " + DoubleToString(pl, 2) + " " + AccountInfoString(ACCOUNT_CURRENCY);
+                + StringFormat("กำไร/ขาดทุนวันนี้: $%.2f (%.0f จุด)", plMoney, plPoints) + "\n"
+                + RiskLine() + "\n"
+                + marginText;
    ChartUpdatePanel(txt);
   }
 
@@ -460,7 +530,6 @@ int OnInit()
      }
 
    g_isTester  = (MQLInfoInteger(MQL_TESTER) != 0);
-   g_mode      = g_isTester ? MODE_AUTO_TRADE : InpMode;
    g_showPanel = !g_isTester || (MQLInfoInteger(MQL_VISUAL_MODE) != 0);
 
    g_hEmaH4  = iMA(_Symbol, PERIOD_H4,  InpEmaTrend,    0, MODE_EMA, PRICE_CLOSE);
@@ -480,8 +549,11 @@ int OnInit()
    g_lastM15Bar = 0;
    g_lvlD1Time = 0;
    g_lvlH4Time = 0;
-   g_lastPanel = 0;
+   g_lastSecond = 0;
    g_marginAlertDay = 0;
+   g_tpAlertDay = 0;
+   g_slAlertDay = 0;
+   g_closeAlertDay = 0;
    g_trendH4 = 0;
    g_trendH1 = 0;
    ArrayResize(g_levels, 0);
@@ -514,11 +586,17 @@ void OnTick()
       OnNewBar(firstBar);
      }
 
+   // สถิติของวัน + panel อย่างมากวินาทีละครั้ง
    datetime now = TimeCurrent();
-   if(g_showPanel && now != g_lastPanel)
+   if(now != g_lastSecond)
      {
-      g_lastPanel = now;
-      RefreshPanel();
+      g_lastSecond = now;
+      bool hadEntry = false;
+      double plMoney = 0.0, plPoints = 0.0;
+      if(ScanTodayDeals(hadEntry, plMoney, plPoints))
+         CheckDailyLimits(plPoints);
+      if(g_showPanel)
+         RefreshPanel(plMoney, plPoints);
      }
   }
 //+------------------------------------------------------------------+
