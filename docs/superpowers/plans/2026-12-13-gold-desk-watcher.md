@@ -570,3 +570,14 @@ GD['engine/market.js'] = (function () {
 
 - Report the size of `GoldDesk.gs`. The user installs it by following `gold/apps-script/README.md`.
 - Spec §8.2 (chart PNG on Apps Script) and §8.3 (Gemini quota) can only be confirmed inside the user's Apps Script with `selfTest` and the first day of `parts`. Ask the user to run `selfTest` after install. If `in.chart` shows rules-only, report that Visual Charts runs only while the app is open (Plan 3), as §8.2 allows.
+
+## Execution notes (carried into Plan 3)
+
+Decisions made while building this plan that the app (Plan 3) must follow:
+- Call every keyed action by **POST** with a `text/plain` JSON body `{key, action, …}`. `state` and `candles` work by POST too. GET with `?key=` still works but puts `APP_SECRET` in a URL.
+- `feedback` sends the user's choice as `act: 'accept' | 'skip'`. `action` is the API verb.
+- `checkManual` always returns `explanation` lines. When every rule passes, the line says the trade still counts as off-plan.
+- A trade posted with `exitPrice` and no `pnl` gets its pnl computed on the server (fill = the user's entry).
+- The install guide (`gold/apps-script/README.md`) names these app labels: "URL ตัวเฝ้า", "รหัสลับ", "ทดสอบการเชื่อมต่อ", and the `slowEveryMin` setting "AI วิเคราะห์ภาพรวมทุก" (60 or 120 minutes).
+- During an hourly AI tick the watcher holds the script lock for up to ~30 s. A request in that window may return "ระบบกำลังทำงานอีกงานอยู่ ลองใหม่อีกครั้งในอีกครู่". The app retries once, then shows the message.
+- When `parts['in.chart']` shows rules only (chart PNG unavailable in Apps Script), the app's Visual Charts view is the place a chart image is read (spec §8.2).
