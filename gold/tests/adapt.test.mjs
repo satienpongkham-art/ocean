@@ -1,6 +1,6 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { DEFAULTS } from '../engine/config.js';
-import { updateWeights } from '../engine/reward.js';
+import { updateWeights, rewardRecords } from '../engine/reward.js';
 import { metrics, pearson, setupHealth } from '../engine/performance.js';
 const near = (a, b, e) => Math.abs(a - b) < (e || 1e-9);
 const v = (agent, score, confidence) => ({ agent, score, confidence });
@@ -45,4 +45,16 @@ test('a setup pause lifts once its losing records age out', () => {
   assert.equal(setupHealth(recs(1), DEFAULTS, now).breakout, 'paused');
   assert.notEqual(setupHealth(recs(DEFAULTS.perf.maxAgeDays + 1), DEFAULTS, now).breakout, 'paused');
   assert.equal(setupHealth(recs(DEFAULTS.perf.maxAgeDays + 1), DEFAULTS).breakout, 'paused', 'no now → no ageing');
+});
+test('rewardRecords orients votes to the trade side and skips unresolved or vote-less records', () => {
+  const recs = rewardRecords([
+    { plan: { side: 'sell' }, votes: [v('trend', 0.8, 1)], outcome: { r: -1 } },
+    { plan: { side: 'buy' }, votes: [v('trend', 0.5, 0.5)], outcome: { r: 2 } },
+    { plan: { side: 'buy' }, votes: [v('trend', 1, 1)], outcome: { r: null } },
+    { plan: { side: 'buy' }, outcome: { r: 1 } },
+  ]);
+  assert.equal(recs.length, 2);
+  assert.equal(recs[0].votes[0].score, -0.8); assert.equal(recs[0].r, -1);
+  assert.equal(recs[1].votes[0].score, 0.5);
+  assert.ok(updateWeights({}, recs.slice(0, 1), DEFAULTS).trend > 1, 'a bullish vote against a losing sell was right');
 });

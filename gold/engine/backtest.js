@@ -7,7 +7,7 @@ import { dayStart } from './market.js';
 import { slowDue } from './planner.js';
 import { runSlowCycle, runFastCycle } from './cycle.js';
 import { trackOutcome, pnlOf } from './outcome.js';
-import { updateWeights } from './reward.js';
+import { updateWeights, rewardRecords } from './reward.js';
 import { metrics, setupHealth } from './performance.js';
 import { remember } from './memory.js';
 import { reflectDay } from './reflect.js';
@@ -99,7 +99,7 @@ export function runBacktest(o) {
       trace.log('c1', 'บันทึกผลสัญญาณ ' + fresh.length + ' รายการลงความจำ');
     }
     if (on('c3')) {
-      weights = updateWeights(weights, fresh.map(function (rec) { return { r: rec.outcome.r, votes: rec.votes }; }), cfg);
+      weights = updateWeights(weights, rewardRecords(fresh), cfg);
       trace.log('c3', 'ปรับน้ำหนักจาก ' + fresh.length + ' สัญญาณ');
     }
     if (on('c4')) {

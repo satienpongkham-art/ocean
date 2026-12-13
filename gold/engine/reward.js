@@ -15,3 +15,17 @@ export function updateWeights(weights, records, cfg) {
   }
   return w;
 }
+
+// Paper records → reward records. Vote scores are market direction (+ bullish); flip them for sell signals
+// so a positive score always means "backed this trade". Unresolved or vote-less records are skipped.
+export function rewardRecords(recs) {
+  const out = [];
+  for (const rec of recs || []) {
+    if (!rec.votes || !rec.outcome || typeof rec.outcome.r !== 'number') continue;
+    const dir = rec.plan.side === 'sell' ? -1 : 1;
+    out.push({ r: rec.outcome.r, votes: rec.votes.map(function (v) {
+      return { agent: v.agent, score: dir * v.score, confidence: v.confidence };
+    }) });
+  }
+  return out;
+}
