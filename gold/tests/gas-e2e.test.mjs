@@ -67,7 +67,7 @@ function world(o) {
     }
     return { code: 404, text: '' };
   };
-  const g = fakeGas({ props: o.props === undefined ? SECRETS : o.props, http });
+  const g = fakeGas({ props: o.props === undefined ? SECRETS : o.props, http, answers: o.answers });
   const ctx = vm.createContext(Object.assign({}, g.globals, { __clock: clock }));
   vm.runInContext(SRC, ctx);
   vm.runInContext('Date.now = function () { return __clock.now; };', ctx);
@@ -206,4 +206,67 @@ test('kv reads inside the lock see what another run wrote after this run cached 
   assert.equal(w.ctx.gasIo_().kv.get('big').long.length, 130000);
   io.lock(() => io.kv.set('big', { long: 'short' }));
   assert.equal(w.ctx.gasIo_().kv.get('big').long, 'short', 'stale chunks are cleared');
+});
+
+// ---------- เมนู Gold Desk ใน Sheet (ติดตั้งโดยไม่ต้องเข้าหน้าตั้งค่า Apps Script) ----------
+const ok = (text) => ({ text, button: 'OK' });
+const TD_NEW = 'a1b2c3d4e5f60718293a4b5c6d7e8f90', GM_NEW = 'AIzaSyFakeKey_1234567890abcdef', TG_NEW = '7012345678:AAFakeToken_abcdefghij12345';
+
+test('onOpen adds the Gold Desk menu and every item runs a real function', () => {
+  const w = world({ props: {} });
+  w.ctx.onOpen();
+  assert.equal(w.rec.menus.length, 1);
+  const m = w.rec.menus[0];
+  assert.equal(m.caption, 'Gold Desk');
+  assert.ok(m.items.length >= 4, 'keys, setup, test, show secret');
+  for (const it of m.items) assert.equal(typeof w.ctx[it.fn], 'function', it.label + ' → ' + it.fn);
+});
+
+test('menu "ใส่ key" saves the three keys from prompt boxes and never shows them back', () => {
+  const w = world({ props: {}, answers: [ok('  ' + TD_NEW + ' '), ok(GM_NEW), ok(TG_NEW)] });
+  w.ctx.menuKeys();
+  assert.equal(w.rec.prompts.length, 3);
+  assert.equal(w.props.TWELVEDATA_KEY, TD_NEW);
+  assert.equal(w.props.GEMINI_KEY, GM_NEW);
+  assert.equal(w.props.TELEGRAM_TOKEN, TG_NEW);
+  const shown = w.rec.alerts.map((a) => a.title + a.text).join('\n') + w.rec.prompts.map((p) => p.title + p.text).join('\n');
+  for (const k of [TD_NEW, GM_NEW, TG_NEW]) assert.ok(!shown.includes(k), 'a key was shown back');
+  assert.match(shown, /ตั้งค่าครั้งแรก/, 'points at the next step');
+});
+
+test('menu "ใส่ key": blank keeps the old value, a bad token is refused, cancel stops', () => {
+  const w = world({ props: { TWELVEDATA_KEY: 'old-td-key-123456' }, answers: [ok(''), ok(GM_NEW), ok('not a token')] });
+  w.ctx.menuKeys();
+  assert.equal(w.props.TWELVEDATA_KEY, 'old-td-key-123456');
+  assert.equal(w.props.GEMINI_KEY, GM_NEW);
+  assert.equal(w.props.TELEGRAM_TOKEN, undefined);
+  assert.match(w.rec.alerts.at(-1).text, /TELEGRAM_TOKEN/);
+  assert.ok(w.rec.prompts[0].text.includes('เว้นว่าง'), 'says a blank keeps the saved key');
+  const c = world({ props: {}, answers: [ok(TD_NEW), { text: GM_NEW, button: 'CANCEL' }] });
+  c.ctx.menuKeys();
+  assert.equal(c.props.TWELVEDATA_KEY, TD_NEW);
+  assert.equal(c.props.GEMINI_KEY, undefined);
+  assert.equal(c.rec.prompts.length, 2, 'stops at cancel');
+});
+
+test('menu "ตั้งค่าครั้งแรก" runs setup and shows the app secret and the history fetched', () => {
+  const w = world();
+  w.ctx.menuSetup();
+  assert.equal(w.props.APP_SECRET, APP_SECRET);
+  assert.ok(w.rec.triggers.some((t) => t.fn === 'onWatch'));
+  const a = w.rec.alerts.at(-1);
+  assert.ok(a.text.includes(APP_SECRET));
+  assert.match(a.text, /ดึงประวัติราคาแล้ว \d+ แท่ง/);
+  assert.ok(w.rec.toasts.length >= 1, 'says it takes a while');
+});
+
+test('menu "ทดสอบระบบ" shows the self-test report; "แสดงรหัสลับ" shows the secret or the next step', () => {
+  const w = world();
+  w.ctx.menuSelfTest();
+  assert.match(w.rec.alerts.at(-1).text, /✅ Gemini/);
+  w.ctx.menuShowSecret();
+  assert.match(w.rec.alerts.at(-1).text, /ตั้งค่าครั้งแรก/);
+  w.ctx.setup();
+  w.ctx.menuShowSecret();
+  assert.ok(w.rec.alerts.at(-1).text.includes(APP_SECRET));
 });

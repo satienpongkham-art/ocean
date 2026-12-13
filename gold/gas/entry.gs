@@ -1,6 +1,7 @@
 // ===== Gold Desk — ส่วนเชื่อมกับ Google Apps Script =====
 // ไฟล์นี้เป็นส่วนเดียวที่ใช้บริการของ Apps Script โดยตรง ส่วนตรรกะทั้งหมดอยู่ใน GD[...] ด้านบน
 // ฟังก์ชันที่รันเองได้จากเมนู Apps Script: setup, selfTest   (onWatch / onNightly รันจาก trigger)
+// หรือใช้เมนู "Gold Desk" ใน Google Sheet (onOpen) — ใส่ key, ตั้งค่าครั้งแรก, ทดสอบระบบ, แสดงรหัสลับ
 
 function gdVersion() { return 'gold-desk'; }
 
@@ -240,9 +241,13 @@ function setup() {
   Logger.log('ตั้งเวลาแล้ว: onWatch ทุก 5 นาที, onNightly ทุกวัน 05:00 น. (เวลาไทย)');
 
   var b = GD['gas/job.js'].runBackfill(io, Date.now());
-  Logger.log(b.error ? 'ดึงประวัติราคาไม่สำเร็จ: ' + b.error + ' — ตั้งค่าให้ครบแล้วรัน setup อีกครั้ง'
-    : 'ดึงประวัติราคาแล้ว ' + b.added + ' แท่ง (เรียก Twelve Data ' + b.calls + ' ครั้ง)');
+  Logger.log(backfillText_(b));
   return b;
+}
+
+function backfillText_(b) {
+  return b.error ? 'ดึงประวัติราคาไม่สำเร็จ: ' + b.error + ' — ตั้งค่าให้ครบแล้วรัน setup อีกครั้ง'
+    : 'ดึงประวัติราคาแล้ว ' + b.added + ' แท่ง (เรียก Twelve Data ' + b.calls + ' ครั้ง)';
 }
 
 function selfTestGemini_(io, key) {
@@ -299,4 +304,85 @@ function selfTest() {
   var lines = GD['gas/selftest.js'].selfTestReport({ props: has, td: td, gemini: gemini, telegram: telegram });
   Logger.log(lines.join('\n'));
   return lines;
+}
+
+// ---------- เมนู "Gold Desk" ใน Google Sheet ----------
+// ติดตั้งได้โดยไม่ต้องเข้าหน้าตั้งค่าของ Apps Script: วาง key ในกล่อง, กดตั้งค่า, กดทดสอบ (ใช้บนคอมพิวเตอร์ — แอป Sheets บนมือถือไม่แสดงเมนูนี้)
+
+var KEY_ASK_ = [
+  ['TWELVEDATA_KEY', 'Twelve Data', 'วาง API key ของ Twelve Data (twelvedata.com › API Keys)'],
+  ['GEMINI_KEY', 'Gemini', 'วาง API key ของ Gemini (aistudio.google.com › Get API key)'],
+  ['TELEGRAM_TOKEN', 'Telegram', 'วาง token ของบอท Telegram ที่ได้จาก @BotFather (หน้าตาแบบ 123456789:AA...)'],
+];
+
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('Gold Desk')
+    .addItem('1) ใส่ key', 'menuKeys')
+    .addItem('2) ตั้งค่าครั้งแรก', 'menuSetup')
+    .addItem('3) ทดสอบระบบ', 'menuSelfTest')
+    .addSeparator()
+    .addItem('แสดงรหัสลับของแอป', 'menuShowSecret')
+    .addToUi();
+}
+
+function keyProblem_(name, v) {
+  if (v.length < 8 || /\s/.test(v)) return 'สั้นเกินไปหรือมีช่องว่าง';
+  if (name === 'TELEGRAM_TOKEN' && !/^\d+:[A-Za-z0-9_-]{20,}$/.test(v)) return 'ไม่ใช่รูปแบบ token ของ Telegram';
+  return null;
+}
+
+function menuKeys() {
+  var ui = SpreadsheetApp.getUi();
+  var props = PropertiesService.getScriptProperties();
+  var saved = [], kept = [], bad = [];
+  for (var i = 0; i < KEY_ASK_.length; i++) {
+    var name = KEY_ASK_[i][0], has = !!props.getProperty(name);
+    var r = ui.prompt('Gold Desk — key ' + KEY_ASK_[i][1] + ' (' + (i + 1) + '/' + KEY_ASK_.length + ')',
+      KEY_ASK_[i][2] + (has ? '\n\nมีค่าอยู่แล้ว — เว้นว่างแล้วกด OK เพื่อใช้ค่าเดิม' : ''), ui.ButtonSet.OK_CANCEL);
+    if (r.getSelectedButton() !== ui.Button.OK) break;
+    var v = String(r.getResponseText() || '').trim();
+    if (!v) { if (has) kept.push(name); continue; }
+    var why = keyProblem_(name, v);
+    if (why) { bad.push(name + ' (' + why + ')'); continue; }
+    props.setProperty(name, v);
+    saved.push(name);
+  }
+  var lines = [];
+  if (saved.length) lines.push('✅ บันทึกแล้ว: ' + saved.join(', '));
+  if (kept.length) lines.push('ใช้ค่าเดิม: ' + kept.join(', '));
+  if (bad.length) lines.push('❌ ไม่ได้บันทึก: ' + bad.join(', ') + ' — คัดลอกใหม่แล้วกดเมนู 1) ใส่ key อีกครั้ง');
+  if (!lines.length) lines.push('ยังไม่ได้บันทึก key ใดๆ');
+  lines.push('');
+  lines.push(props.getProperty('APP_SECRET') ? 'ขั้นต่อไป: เมนู 3) ทดสอบระบบ' : 'ขั้นต่อไป: เมนู 2) ตั้งค่าครั้งแรก');
+  ui.alert('Gold Desk — key', lines.join('\n'), ui.ButtonSet.OK);
+}
+
+function menuSetup() {
+  var ui = SpreadsheetApp.getUi();
+  SpreadsheetApp.getActiveSpreadsheet().toast('กำลังสร้างแท็บ ตั้งเวลา และดึงประวัติราคา — ใช้เวลาประมาณ 2 นาที อย่าปิดหน้านี้', 'Gold Desk', 180);
+  var b = setup();
+  var secret = PropertiesService.getScriptProperties().getProperty('APP_SECRET');
+  ui.alert('Gold Desk — ตั้งค่าครั้งแรกเสร็จแล้ว', [
+    '✅ สร้างแท็บ และตั้งให้ตัวเฝ้าทำงานทุก 5 นาที (งานกลางคืน 05:00 น.)',
+    (b.error ? '❌ ' : '✅ ') + backfillText_(b),
+    '',
+    'รหัสลับของแอป (ใส่ในแอปมือถือ อย่าส่งให้ใคร):',
+    secret,
+    '',
+    'ขั้นต่อไป: เมนู 3) ทดสอบระบบ',
+  ].join('\n'), ui.ButtonSet.OK);
+}
+
+function menuSelfTest() {
+  var ui = SpreadsheetApp.getUi();
+  var lines = selfTest();
+  ui.alert('Gold Desk — ผลการทดสอบ', lines.join('\n'), ui.ButtonSet.OK);
+}
+
+function menuShowSecret() {
+  var ui = SpreadsheetApp.getUi();
+  var secret = PropertiesService.getScriptProperties().getProperty('APP_SECRET');
+  ui.alert('Gold Desk — รหัสลับของแอป', secret
+    ? secret + '\n\nใส่ในหน้าตั้งค่าของแอปมือถือ อย่าส่งให้ใคร'
+    : 'ยังไม่มีรหัสลับ — กดเมนู 2) ตั้งค่าครั้งแรก ก่อน', ui.ButtonSet.OK);
 }

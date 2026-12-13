@@ -65,12 +65,31 @@ function makeRange(sheet, r, c, nr, nc, rec) {
 }
 
 export function fakeGas(opts) {
-  const rec = { writes: [], calls: [], logs: [], triggers: [], lockDepth: 0, nestedLocks: 0, sheets: {} };
+  const rec = { writes: [], calls: [], logs: [], triggers: [], lockDepth: 0, nestedLocks: 0, sheets: {},
+    menus: [], prompts: [], alerts: [], toasts: [] };
+  const answers = (opts.answers || []).slice(); // prompt answers in order: { text, button: 'OK' | 'CANCEL' }
+  const Button = { OK: 'OK', CANCEL: 'CANCEL', YES: 'YES', NO: 'NO', CLOSE: 'CLOSE' };
+  const ui = {
+    Button, ButtonSet: { OK: 'OK', OK_CANCEL: 'OK_CANCEL', YES_NO: 'YES_NO' },
+    createMenu(caption) {
+      const m = { caption, items: [] };
+      const b = { addItem(label, fn) { m.items.push({ label, fn }); return b; }, addSeparator() { return b; },
+        addToUi() { rec.menus.push(m); } };
+      return b;
+    },
+    prompt(title, text) {
+      rec.prompts.push({ title, text: text || '' });
+      const a = answers.shift() || { text: '', button: 'CANCEL' };
+      return { getResponseText: () => a.text, getSelectedButton: () => a.button };
+    },
+    alert(title, text) { rec.alerts.push({ title, text: text === undefined || typeof text !== 'string' ? '' : text }); return Button.OK; },
+  };
   const props = Object.assign({}, opts.props || {});
   const ss = {
     getSheetByName(n) { return rec.sheets[n] || null; },
     insertSheet(n) { if (rec.sheets[n]) throw new Error('exists: ' + n); return (rec.sheets[n] = makeSheet(n, rec)); },
     getSheets() { return Object.values(rec.sheets); },
+    toast(msg) { rec.toasts.push(String(msg)); },
   };
   const triggerBuilder = (fn) => {
     const t = { fn, every: null, atHour: null, tz: null };
@@ -86,7 +105,7 @@ export function fakeGas(opts) {
     return b;
   };
   const globals = {
-    SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush() {} },
+    SpreadsheetApp: { getActiveSpreadsheet: () => ss, getUi: () => ui, flush() {} },
     PropertiesService: { getScriptProperties: () => ({
       getProperty: (k) => (Object.prototype.hasOwnProperty.call(props, k) ? props[k] : null),
       setProperty: (k, v) => { props[k] = String(v); },
