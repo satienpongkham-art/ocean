@@ -23,7 +23,7 @@ test('toCells splits big JSON and fromCells restores it', () => {
 test('newState has every field and loadState fills what a stored state lacks', () => {
   const s = newState();
   for (const k of ['v', 'm5', 'lastBarAt', 'lastFastAt', 'lastSlowAt', 'lastNightlyDay', 'frame', 'plan', 'gate', 'votes', 'factors',
-    'paper', 'memory', 'weights', 'health', 'tuned', 'calendar', 'ai', 'td', 'notify', 'view', 'reflectQueue', 'parts', 'status']) {
+    'paper', 'memory', 'weights', 'health', 'tuned', 'calendar', 'ai', 'td', 'notify', 'view', 'reflectQueue', 'sigUntil', 'parts', 'status']) {
     assert.ok(k in s, k);
   }
   const io = fakeIo();

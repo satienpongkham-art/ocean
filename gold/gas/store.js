@@ -87,7 +87,7 @@ export function newState() {
     ai: { offlineUntil: null, day: null, calls: 0, lastError: null },
     td: { day: null, calls: 0, lastError: null },
     notify: { sent: {}, lockFor: null, dayEndFor: null, staleAt: null, lastError: null },
-    view: null, reflectQueue: [], parts: {},
+    view: null, reflectQueue: [], sigUntil: {}, parts: {},
     status: { error: null, priceAgeMin: null, closed: false, lastRunAt: null },
   };
 }
