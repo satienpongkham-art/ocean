@@ -1,7 +1,14 @@
 // Candle utilities. Candle = { t (bar open, ms UTC), o, h, l, c }.
-const MIN = 60000;
-// 4H buckets start at 22:00 UTC (= broker daily open) so no bar spans the daily break or the weekend.
-const ALIGN = { 5: 0, 15: 0, 60: 0, 240: 2 * 60 * MIN };
+import { etOffsetHours, isMarketOpen } from './market.js';
+const MIN = 60000, HOUR = 60 * MIN;
+// 4H buckets start at the New York daily open (18:00 ET = 22:00 UTC in summer, 23:00 UTC in winter),
+// so no bar spans the daily break or the weekend. DST switches happen on Sunday while the market is shut.
+function alignOf(minutes, t) { return minutes === 240 ? ((18 + etOffsetHours(t)) % 4) * HOUR : 0; }
+
+// Feeds that quote around the clock (e.g. Twelve Data) fill closed hours with flat bars: drop them.
+export function marketHoursOnly(candles) {
+  return (candles || []).filter(function (b) { return isMarketOpen(b.t); });
+}
 
 function finite(b) { return b && isFinite(b.t) && isFinite(b.o) && isFinite(b.h) && isFinite(b.l) && isFinite(b.c); }
 
@@ -17,10 +24,11 @@ export function normalize(candles) {
 }
 
 export function resample(m5, minutes) {
-  const size = minutes * MIN, off = ALIGN[minutes] || 0;
+  const size = minutes * MIN;
   const out = [];
   let cur = null, key = null;
   for (const b of m5) {
+    const off = alignOf(minutes, b.t);
     const k = Math.floor((b.t - off) / size) * size + off;
     if (cur && k === key) {
       if (b.h > cur.h) cur.h = b.h;

@@ -12,13 +12,15 @@ test('withDefaults deep-merges', () => {
   assert.equal(c.setupParams.breakout.lookback, 20);
 });
 test('market hours', () => {
-  assert.equal(isMarketOpen(U('2026-12-11T20:55:00')), true);   // Fri
-  assert.equal(isMarketOpen(U('2026-12-11T21:00:00')), false);
+  // Winter (New York on EST, UTC−5): close Fri 22:00, open Sun 23:00, daily break 22:00–23:00 UTC.
+  assert.equal(isMarketOpen(U('2026-12-11T21:55:00')), true);   // Fri
+  assert.equal(isMarketOpen(U('2026-12-11T22:00:00')), false);
   assert.equal(isMarketOpen(U('2026-12-12T12:00:00')), false);  // Sat
-  assert.equal(isMarketOpen(U('2026-12-13T21:59:00')), false);  // Sun
-  assert.equal(isMarketOpen(U('2026-12-13T22:00:00')), true);
-  assert.equal(isMarketOpen(U('2026-12-15T21:30:00')), false);  // Tue break
-  assert.equal(isMarketOpen(U('2026-12-15T22:00:00')), true);
+  assert.equal(isMarketOpen(U('2026-12-13T22:59:00')), false);  // Sun
+  assert.equal(isMarketOpen(U('2026-12-13T23:00:00')), true);
+  assert.equal(isMarketOpen(U('2026-12-15T21:30:00')), true);   // Tue, still trading
+  assert.equal(isMarketOpen(U('2026-12-15T22:30:00')), false);  // Tue break
+  assert.equal(isMarketOpen(U('2026-12-15T23:00:00')), true);
   assert.equal(sessionOf(U('2026-12-15T08:00:00')), 'london');
   assert.equal(sessionOf(U('2026-12-15T13:00:00')), 'ny');
   assert.equal(sessionOf(U('2026-12-15T23:30:00')), 'asia');
@@ -74,5 +76,27 @@ test('per-timeframe windows are the same from a 3600-bar slice and from the full
     const bt = barsAt(series, now);
     assert.deepEqual(live, bt, 'i=' + i);
     assert.equal(bt.h4.length, 60); assert.equal(bt.h1.length, 240);
+  }
+});
+test('market hours follow New York daylight time', () => {
+  // Summer (EDT, UTC−4): close Fri 21:00, open Sun 22:00, break 21:00–22:00 UTC.
+  assert.equal(isMarketOpen(U('2026-07-10T20:55:00')), true);
+  assert.equal(isMarketOpen(U('2026-07-10T21:00:00')), false);
+  assert.equal(isMarketOpen(U('2026-07-12T21:59:00')), false);
+  assert.equal(isMarketOpen(U('2026-07-12T22:00:00')), true);
+  assert.equal(isMarketOpen(U('2026-07-14T21:30:00')), false);
+  assert.equal(isMarketOpen(U('2026-07-14T22:30:00')), true);
+  // 2026 switches: 8 March and 1 November.
+  assert.equal(isMarketOpen(U('2026-10-26T21:30:00')), false);
+  assert.equal(isMarketOpen(U('2026-11-02T21:30:00')), true);
+  assert.equal(isMarketOpen(U('2026-03-06T21:30:00')), true);   // Fri before the switch: EST
+  assert.equal(isMarketOpen(U('2026-03-09T21:30:00')), false);  // Mon after: EDT break
+});
+test('4H bars start at the New York daily open in both seasons', () => {
+  const H = 3600000;
+  for (const [start, off] of [['2026-07-13T00:00:00', 2], ['2026-12-14T00:00:00', 3]]) {
+    const h4 = resample(synthetic({ seed: 3, start: U(start), segments: [{ kind: 'range', days: 3 }] }), 240);
+    assert.ok(h4.length > 10);
+    for (const b of h4) { assert.equal(((b.t % (4 * H)) + 4 * H) % (4 * H), off * H); assert.equal(isMarketOpen(b.t), true); }
   }
 });

@@ -1,6 +1,6 @@
 // CSV loader for 5m candles: header `time,open,high,low,close[,volume]` (any order, case-insensitive).
-// `time` is ISO (no zone = UTC) or epoch seconds/ms. Bad rows are skipped; the result goes through normalize.
-import { normalize } from './candles.js';
+// `time` is ISO (no zone = UTC) or epoch seconds/ms. Bad rows and bars outside market hours are skipped.
+import { normalize, marketHoursOnly } from './candles.js';
 
 function parseTime(s) {
   if (/^\d+(\.\d+)?$/.test(s)) { const n = Number(s); return n < 1e11 ? n * 1000 : n; }
@@ -22,5 +22,5 @@ export function parseCandlesCsv(text) {
     const f = lines[i].split(',').map(function (x) { return x.trim(); });
     out.push({ t: parseTime(f[col.time] || ''), o: Number(f[col.open]), h: Number(f[col.high]), l: Number(f[col.low]), c: Number(f[col.close]) });
   }
-  return normalize(out);
+  return marketHoursOnly(normalize(out));
 }

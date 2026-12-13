@@ -39,14 +39,15 @@ test('acceptance: one simulated day plus the nightly pass covers all 26 parts', 
   assert.deepEqual(missing, []);
 });
 
-test('parseCandlesCsv: ISO and epoch rows, duplicates and unsorted rows', () => {
+test('parseCandlesCsv: ISO and epoch rows, duplicates, unsorted and closed-market rows', () => {
   const t0 = U('2026-06-01T00:00:00');
   const text = 'time,open,high,low,close,volume\r\n'
     + '2026-06-01T00:10:00Z,3,4,2,3.5,1\n'
     + (t0 / 1000) + ',1,2,0.5,1.5,1\n'
     + '2026-06-01 00:05:00,2,3,1,2.5,1\n'
     + (t0 + 5 * MIN) + ',2,3,1,2.6,1\n'
-    + '\nnot-a-date,1,1,1,1\n';
+    + '\nnot-a-date,1,1,1,1\n'
+    + '2026-06-06T12:00:00Z,9,9,9,9\n';   // Saturday: market closed, dropped
   const c = parseCandlesCsv(text);
   assert.deepEqual(c.map(b => b.t), [t0, t0 + 5 * MIN, t0 + 10 * MIN]);
   assert.equal(c[1].c, 2.6, 'later duplicate wins');
