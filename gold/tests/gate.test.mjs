@@ -51,3 +51,10 @@ test('checkManual runs the 7 behaviour/frame rules only', () => {
   const n = checkManual({ side: 'buy', brake, frame: { ...frame, blackouts: [{ from: now - M, to: now + M, title: 'NFP' }] }, f, now, cfg: DEFAULTS });
   assert.deepEqual(failed(n), ['news']);
 });
+test('a pending order is rejected when its validity runs into a news blackout', () => {
+  const stop = { ...cand, entryType: 'stop' };
+  const news = (from) => ({ ...frame, blackouts: [{ from: now + from * M, to: now + (from + 60) * M, title: 'CPI' }] });
+  assert.deepEqual(failed(ok({ cand: stop, frame: news(20) })), ['news']);
+  assert.deepEqual(failed(ok({ cand: stop, frame: news(50) })), [], 'validity (45 min) ends before the blackout');
+  assert.deepEqual(failed(ok({ frame: news(20) })), [], 'a market entry fills now');
+});

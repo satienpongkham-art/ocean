@@ -44,3 +44,8 @@ test('aggregate weights score by weight × confidence', () => {
   assert.equal(aggregate([{ agent: 'a', score: 1, confidence: 0 }], {}).score, 0);
   assert.equal(aggregate([{ agent: 'a', score: 1, confidence: 0.5 }], {}).confidence, 0.5);
 });
+test('kb analyst reads outcomes in the direction of their trade', () => {
+  const sell = (r) => ({ r, situation: { regime: 'bear', session: 'ny', setup: 'breakout', side: 'sell' } });
+  assert.ok(kbAnalyst([sell(1), sell(1)]).score < 0, 'winning sells are bearish evidence');
+  assert.ok(kbAnalyst([sell(-1)]).score > 0, 'a losing sell is bullish evidence');
+});

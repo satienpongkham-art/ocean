@@ -55,11 +55,12 @@ export function chartStandIn(bars) {
 }
 
 export function kbAnalyst(similar) {
+  // r is per trade; a sell's R is evidence in the opposite market direction.
   const rs = (similar || []).filter(function (m) { return typeof m.r === 'number' && isFinite(m.r); })
-    .map(function (m) { return m.r; });
+    .map(function (m) { return m.situation && m.situation.side === 'sell' ? -m.r : m.r; });
   if (!rs.length) return vote('kb', 0, 0, 'ยังไม่มีสถานการณ์คล้ายกันในบันทึก');
   let sum = 0; for (const r of rs) sum += r;
   const mean = sum / rs.length;
   return vote('kb', mean / 2, rs.length / 10,
-    'สถานการณ์คล้ายกัน ' + rs.length + ' ครั้ง เฉลี่ย ' + mean.toFixed(2) + 'R');
+    'สถานการณ์คล้ายกัน ' + rs.length + ' ครั้ง ผลเฉลี่ย' + (mean >= 0 ? 'เอียงขึ้น ' : 'เอียงลง ') + Math.abs(mean).toFixed(2) + 'R');
 }
