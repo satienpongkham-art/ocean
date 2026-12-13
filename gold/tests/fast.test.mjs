@@ -72,3 +72,13 @@ test('one trading day covers every fast and slow part', () => {
   for (const p of ['in.text', 'in.ohlcv', 'in.chart', 'in.kb', 'in.quant', 'a1', 'a3', 'a4', 'a5', 'b1', 'b2', 'b3', 'b4', 'b5',
     'c1', 'c5', 'out.factors', 'out.signals', 'out.weights', 'out.orders', 'out.risk']) assert.ok(cov[p] > 0, p);
 });
+test('kb recall ignores entries without an outcome', () => {
+  const i = 5000, c = ctx(i);
+  const slow = runSlowCycle(c);
+  const sit = { regime: slow.frame.regime, session: slow.factors.session, setup: 'breakout', side: 'buy' };
+  const memory = [{ id: 'o1', at: c.now - 864e5, kind: 'outcome', situation: sit, text: 'TP', r: 1.5 }];
+  for (let k = 0; k < 6; k++) memory.push({ id: 's' + k, at: c.now - k * 6e4, kind: 'signal', situation: sit, text: 'sig', r: null });
+  const r = runFastCycle({ ...c, frame: slow.frame, memory });
+  const kb = r.votes.find(v => v.agent === 'kb');
+  assert.ok(kb.confidence > 0, kb.reason);
+});

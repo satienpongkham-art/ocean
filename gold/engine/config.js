@@ -15,7 +15,7 @@ export const DEFAULTS = {
     sessionBreakout: { slAtr: 1.2, tp1R: 1.5, tp2R: 2.5 },
   },
   reward: { lr: 0.05, min: 0.2, max: 3 },
-  perf: { window: 20, minN: 10, pauseExpectancyR: -0.1 },
+  perf: { window: 20, minN: 10, pauseExpectancyR: -0.1, maxAgeDays: 14 },
   regime: { highVolPct: 0.9, adxTrend: 20 },
   slowEveryMin: 60, kTop: 1, lookback: 300, warmupBars5m: 3000, memoryCap: 2000,
 };

@@ -40,12 +40,36 @@ export function closedOnly(candles, now, tfMin) {
   return candles.filter(function (b) { return b.t + size <= now; });
 }
 
+// Fixed per-timeframe windows: the live path (last 3600 5m bars) and the backtest (full series)
+// then see exactly the same bars, and every cycle stays cheap.
+export const TF_WINDOW = { m5: 300, m15: 300, h1: 240, h4: 60 };
+const TF_MIN = { m5: 5, m15: 15, h1: 60, h4: 240 };
+
+export function resampleAll(m5) {
+  return { m5: m5, m15: resample(m5, 15), h1: resample(m5, 60), h4: resample(m5, 240) };
+}
+
+// Index just past the last bar that is closed at `now` (binary search on t + tf <= now).
+function closedEnd(candles, now, tfMin) {
+  const size = tfMin * MIN;
+  let lo = 0, hi = candles.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (candles[mid].t + size <= now) lo = mid + 1; else hi = mid;
+  }
+  return lo;
+}
+
+export function barsAt(series, now) {
+  const out = {};
+  for (const k of Object.keys(TF_WINDOW)) {
+    const end = closedEnd(series[k], now, TF_MIN[k]);
+    out[k] = series[k].slice(Math.max(0, end - TF_WINDOW[k]), end);
+  }
+  return out;
+}
+
 export function buildBars(m5raw, now) {
   const m5 = closedOnly(normalize(m5raw), now, 5);
-  return {
-    m5: m5,
-    m15: closedOnly(resample(m5, 15), now, 15),
-    h1: closedOnly(resample(m5, 60), now, 60),
-    h4: closedOnly(resample(m5, 240), now, 240),
-  };
+  return barsAt(resampleAll(m5), now);
 }

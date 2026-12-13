@@ -29,9 +29,12 @@ export function pearson(xs, ys) {
   return sxx === 0 || syy === 0 ? 0 : sxy / Math.sqrt(sxx * syy);
 }
 
-export function setupHealth(records, cfg) {
+// A pause is temporary: with `now`, records older than perf.maxAgeDays no longer count, so a paused setup
+// (which produces no new signals) comes back once its losing stretch ages out.
+export function setupHealth(records, cfg, now) {
   const p = cfg.perf, by = {};
-  for (const r of records || []) (by[r.setup] = by[r.setup] || []).push(r);
+  const oldest = typeof now === 'number' ? now - p.maxAgeDays * 86400000 : -Infinity;
+  for (const r of records || []) if (r.at >= oldest) (by[r.setup] = by[r.setup] || []).push(r);
   const out = {};
   for (const s of Object.keys(by)) {
     const recent = by[s].slice().sort(function (a, b) { return a.at - b.at; }).slice(-p.window);

@@ -4,7 +4,7 @@ import { isMarketOpen } from './market.js';
 const MIN = 60000;
 export const FAST_PARTS = ['a4', 'in.ohlcv', 'in.quant', 'out.factors', 'out.risk', 'in.text', 'in.chart', 'in.kb', 'c1',
   'b1', 'b2', 'a3', 'b4', 'out.weights', 'a1', 'out.orders', 'b5', 'out.signals', 'a5'];
-const SLOW_PARTS = ['a4', 'in.ohlcv', 'in.quant', 'c5', 'in.text', 'in.chart', 'in.kb', 'c1', 'b3', 'a3'];
+export const SLOW_PARTS = ['a4', 'in.ohlcv', 'in.quant', 'c5', 'in.text', 'in.chart', 'in.kb', 'c1', 'b3', 'a3'];
 const NIGHTLY_PARTS = ['a4', 'c1', 'c2', 'c3', 'c4', 'a2', 'in.backtest', 'out.risk'];
 
 function newsWindow(calendar, now) {

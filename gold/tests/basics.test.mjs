@@ -1,7 +1,7 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { DEFAULTS, withDefaults } from '../engine/config.js';
 import { isMarketOpen, sessionOf, dayStart } from '../engine/market.js';
-import { normalize, resample, closedOnly, buildBars } from '../engine/candles.js';
+import { normalize, resample, closedOnly, buildBars, barsAt, resampleAll, TF_WINDOW } from '../engine/candles.js';
 import { synthetic } from '../engine/synthetic.js';
 const U = (s) => Date.parse(s + 'Z');
 
@@ -58,8 +58,21 @@ test('buildBars keeps only closed bars per timeframe', () => {
   const m5 = synthetic({ seed: 2, start: U('2026-12-14T00:00:00'), segments: [{ kind: 'range', days: 2 }] });
   const last = m5[m5.length - 1];
   const bars = buildBars(m5, last.t + 3e5);
-  assert.equal(bars.m5.length, m5.length);
+  assert.equal(bars.m5.length, TF_WINDOW.m5);
+  assert.equal(bars.m5.at(-1).t, last.t);
   const now = last.t + 3e5;
   for (const [k, tf] of [['m15', 15], ['h1', 60], ['h4', 240]]) for (const b of bars[k]) assert.ok(b.t + tf * 6e4 <= now);
-  assert.equal(buildBars(m5, last.t + 1).m5.length, m5.length - 1);
+  assert.equal(buildBars(m5, last.t + 1).m5.at(-1).t, m5[m5.length - 2].t);
+});
+test('per-timeframe windows are the same from a 3600-bar slice and from the full series', () => {
+  assert.deepEqual(TF_WINDOW, { m5: 300, m15: 300, h1: 240, h4: 60 });
+  const m5 = synthetic({ seed: 4, start: U('2026-09-07T00:00:00'), segments: [{ kind: 'up', days: 40 }] });
+  const series = resampleAll(m5);
+  for (const i of [5000, 7000, m5.length - 1]) {
+    const now = m5[i].t + 3e5;
+    const live = buildBars(m5.slice(i - 3599, i + 1), now);
+    const bt = barsAt(series, now);
+    assert.deepEqual(live, bt, 'i=' + i);
+    assert.equal(bt.h4.length, 60); assert.equal(bt.h1.length, 240);
+  }
 });

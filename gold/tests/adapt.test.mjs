@@ -39,3 +39,10 @@ test('setupHealth pauses only with enough poor recent trades', () => {
   const h = setupHealth(recs, DEFAULTS);
   assert.equal(h.breakout, 'paused'); assert.equal(h.rangeFade, 'active'); assert.equal(h.trendPullback, 'active');
 });
+test('a setup pause lifts once its losing records age out', () => {
+  const DAY = 864e5, now = 100 * DAY;
+  const recs = (ageDays) => Array.from({ length: 12 }, (_, i) => ({ setup: 'breakout', r: -0.5, at: now - ageDays * DAY + i }));
+  assert.equal(setupHealth(recs(1), DEFAULTS, now).breakout, 'paused');
+  assert.notEqual(setupHealth(recs(DEFAULTS.perf.maxAgeDays + 1), DEFAULTS, now).breakout, 'paused');
+  assert.equal(setupHealth(recs(DEFAULTS.perf.maxAgeDays + 1), DEFAULTS).breakout, 'paused', 'no now → no ageing');
+});
