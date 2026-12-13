@@ -200,6 +200,7 @@ export function handlePost(b, io, now) {
     io.props.set(b.name, b.value.trim());
     return { ok: true, saved: b.name };
   }
+  if (b.action === 'state' || b.action === 'candles') return handleGet(b, io, now);
   if (b.action === 'analyze') {
     const w = runWatch(io, now, { forceSlow: true });
     const v = io.lock(function () { return stateView(io, now); });

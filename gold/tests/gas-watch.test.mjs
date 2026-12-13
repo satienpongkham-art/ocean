@@ -221,3 +221,19 @@ test('every state write happens inside the lock, once deep', () => {
   assert.ok(w.io.t.kvWrites.every((x) => x.depth === 1), JSON.stringify(w.io.t.kvWrites));
   assert.equal(w.io.t.maxDepth, 1);
 });
+
+test('after a 3-hour price outage the next tick fetches enough bars to close the gap', () => {
+  const w = world();
+  tick(w);
+  w.mode.td = 'down';
+  for (let k = 1; k <= 36; k++) { w.clock.now = T0 + k * 5 * MIN; tick(w); }
+  w.mode.td = 'ok';
+  const n0 = w.io.t.calls.length;
+  w.clock.now = T0 + 37 * 5 * MIN;
+  tick(w);
+  const td = callsTo(w, 'twelvedata', n0);
+  assert.ok(Number(/outputsize=(\d+)/.exec(td[0].url)[1]) >= 38, td[0].url);
+  const recent = loadState(w.io).m5.filter((b) => b.t >= T0 - 10 * MIN);
+  assert.ok(recent.length >= 38, 'bars since the outage began: ' + recent.length);
+  for (let i = 1; i < recent.length; i++) assert.equal(recent[i].t - recent[i - 1].t, 5 * MIN, 'gap before ' + new Date(recent[i].t).toISOString());
+});

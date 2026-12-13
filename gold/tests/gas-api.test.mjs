@@ -194,3 +194,13 @@ test('findChatId reads the most recent chat from getUpdates', () => {
   assert.equal(findChatId('{"ok":true,"result":[]}'), null);
   assert.equal(findChatId('nope'), null);
 });
+
+test('keyed reads also work by POST, so the app never has to put APP_SECRET in a URL', () => {
+  const io = seeded();
+  const st = post(io, { action: 'state' });
+  assert.equal(st.ok, true); assert.equal(st.plan.id, FAST.plan.id);
+  appendHistory(io, UP.slice(0, 50));
+  const c = post(io, { action: 'candles', from: UP[0].t, to: UP[49].t });
+  assert.equal(c.ok, true); assert.equal(c.candles.length, 50);
+  assert.equal(handlePost({ key: 'nope', action: 'state' }, io, NOW).ok, false);
+});

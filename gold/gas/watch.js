@@ -173,7 +173,9 @@ export function runWatch(io, now, opts) {
     const utcDay = Math.floor(now / DAY);
     if (s.td.day !== utcDay) s.td = { day: utcDay, calls: 0, lastError: s.td.lastError };
     if (s.td.calls < TD_DAILY_CAP) {
-      const r = fetchLatest(io, tdKey, s.m5.length < cfg.warmupBars5m ? 5000 : 24);
+      // Enough bars to cover the time since the last stored bar (one call costs the same whatever the size).
+      const gap = lb0 ? Math.ceil((now - lb0.t) / (5 * MIN)) + 2 : 5000;
+      const r = fetchLatest(io, tdKey, s.m5.length < cfg.warmupBars5m ? 5000 : Math.min(5000, Math.max(24, gap)));
       s.td.calls++;
       if (r.ok) { s.m5 = mergeBars(s.m5, r.bars, now, KEEP_BARS); s.td.lastError = null; } else s.td.lastError = r.error;
     } else s.td.lastError = 'ใช้โควตา Twelve Data วันนี้ครบแล้ว';
