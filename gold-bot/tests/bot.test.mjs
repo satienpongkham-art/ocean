@@ -1,0 +1,262 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { loadGas } from './load.mjs';
+import { setup1World, toValues, thaiToMs } from './fixtures.mjs';
+import { makeGas } from './gas-mock.mjs';
+
+const H7 = 7 * 3600 * 1000;
+const utcOf = (isoThai) => thaiToMs(isoThai) - H7; // เวลาไทย -> UTC ms
+const PROPS = { TWELVE_DATA_KEY: 'TEST_KEY', TELEGRAM_TOKEN: '123:TEST', TELEGRAM_CHAT_ID: '42' };
+const SETUP_TEXT = 'GoldBot ตั้งค่าเสร็จ ✅ จะหาสัญญาณ 14:00–24:00 เวลาไทย (จ.–ศ.) · ระบบนี้ไม่ส่งออเดอร์';
+const FAIL_PREFIX = 'GoldBot ดึงข้อมูลไม่สำเร็จ 3 รอบติดกัน';
+const SIGNAL_HEADER = ['เวลาแท่ง (ไทย)', 'setup', 'ทิศ', 'เข้า', 'SL', 'TP'];
+const KEY_OF = { '15min': 'm15', '1h': 'h1', '4h': 'h4', '1day': 'd1' };
+
+// Twelve Data จำลองที่เคารพเวลา: ส่งเฉพาะแท่งที่เปิดแล้ว ณ clock.utc (รวมแท่งที่กำลังก่อตัว เหมือน API จริง)
+// clock.hideFrom = ซ่อนแท่ง 15m ที่เปิดตั้งแต่เวลานี้ (จำลอง API ช้าไปหนึ่งแท่ง)
+function worldTwelve(world, clock) {
+  return (params) => {
+    const k = KEY_OF[params.interval];
+    const nowT = clock.utc + H7;
+    let bars = world[k].filter((b) => b.t <= nowT);
+    if (k === 'm15' && clock.hideFrom != null) bars = bars.filter((b) => b.t < clock.hideFrom);
+    bars = bars.slice(-Number(params.outputsize));
+    const body = { meta: { symbol: 'XAU/USD', interval: params.interval }, values: toValues(bars, k === 'd1'), status: 'ok' };
+    return { code: 200, body: JSON.stringify(body) };
+  };
+}
+
+function env({ props = PROPS, world = setup1World({ pins: ['2026-12-14 14:45', '2026-12-14 15:00'] }), twelve, ...rest } = {}) {
+  const clock = { utc: 0, hideFrom: null };
+  const gas = makeGas({ props, twelve: twelve || worldTwelve(world, clock), ...rest });
+  const g = loadGas(['Logic.js', 'Bot.js'], gas.globals);
+  const at = (isoThai) => {
+    clock.utc = utcOf(isoThai);
+    vm.runInContext(`Date.now = function () { return ${clock.utc}; };`, g);
+  };
+  const tick = (isoThai) => { at(isoThai); g.runTick_(clock.utc); };
+  const tdCalls = () => gas.calls.filter((c) => c.host === 'api.twelvedata.com');
+  const tgTexts = () => gas.calls.filter((c) => c.method === 'sendMessage').map((c) => c.payload.text);
+  const statusOf = (key) => {
+    const row = gas.sheets.status.rows.find((r) => r[0] === key);
+    return row && row[1];
+  };
+  return { ...gas, g, clock, world, at, tick, tdCalls, tgTexts, statusOf };
+}
+
+const signalText = (c) =>
+  `GoldBot Setup1 BUY XAU/USD @${c.toFixed(2)} SL ${(c - 5).toFixed(2)} TP ${(c + 10).toFixed(2)} | เสี่ยง ≈$50 ที่ 0.1 lot`;
+
+test('missing properties', () => {
+  const e = env({ props: {} });
+  assert.throws(() => e.g.setup(), /ยังไม่ได้ใส่ TWELVE_DATA_KEY ใน Script Properties/);
+  e.tick('2026-12-14 15:01');
+  assert.equal(e.tdCalls().length, 0);
+  assert.equal(e.calls.length, 0);
+
+  const e2 = env({ props: { TWELVE_DATA_KEY: 'TEST_KEY' } });
+  assert.throws(() => e2.g.setup(), /TELEGRAM_TOKEN/);
+  e2.tick('2026-12-14 15:01');
+  assert.equal(e2.calls.length, 0);
+  assert.equal(e2.triggers.length, 0);
+});
+
+test('setup is idempotent', () => {
+  const e = env({ triggers: ['other'] });
+  e.g.setup();
+  assert.deepEqual(e.tgTexts(), [SETUP_TEXT]);
+  e.g.setup();
+  const ticks = e.triggers.filter((t) => t.handler === 'tick');
+  assert.equal(ticks.length, 1);
+  assert.equal(ticks[0].minutes, 5);
+  assert.equal(e.triggers.filter((t) => t.handler === 'other').length, 1); // ไม่แตะ trigger อื่น
+  assert.deepEqual(Object.keys(e.sheets).sort(), ['backtest', 'signals', 'status']);
+  assert.deepEqual(e.sheets.signals.rows, [SIGNAL_HEADER]); // ไม่เพิ่มหัวตารางซ้ำ
+  assert.deepEqual(e.tgTexts(), [SETUP_TEXT, SETUP_TEXT]); // หนึ่งข้อความต่อการรัน setup หนึ่งครั้ง
+  const sent = e.calls.find((c) => c.method === 'sendMessage');
+  assert.equal(sent.url, 'https://api.telegram.org/bot123:TEST/sendMessage');
+  assert.equal(sent.payload.chat_id, '42');
+  assert.equal(e.tdCalls().length, 0);
+});
+
+test('no fetch outside window or on weekend', () => {
+  const e = env();
+  for (const t of ['2026-12-14 13:50', '2026-12-14 00:05', '2026-12-19 15:01', '2026-12-15 00:01']) e.tick(t);
+  assert.equal(e.tdCalls().length, 0);
+  assert.equal(e.calls.length, 0);
+});
+
+test('fetches 4 series once per bar', () => {
+  const e = env();
+  e.tick('2026-12-14 15:01');
+  const c = e.tdCalls();
+  assert.equal(c.length, 4);
+  assert.deepEqual(c.map((x) => x.params.interval), ['15min', '1h', '4h', '1day']);
+  assert.deepEqual(c.map((x) => x.params.outputsize), ['300', '300', '300', '10']);
+  for (const x of c) {
+    assert.equal(x.params.symbol, 'XAU/USD');
+    assert.equal(x.params.timezone, 'Asia/Bangkok');
+    assert.equal(x.params.apikey, 'TEST_KEY');
+    assert.ok(x.url.startsWith('https://api.twelvedata.com/time_series?symbol=XAU%2FUSD&interval='));
+    assert.ok(x.url.includes('&timezone=Asia%2FBangkok&apikey=TEST_KEY'));
+  }
+  e.tick('2026-12-14 15:06');
+  e.tick('2026-12-14 15:14');
+  assert.equal(e.tdCalls().length, 4);
+  assert.equal(e.props.GB_LAST_FETCH_BAR, String(thaiToMs('2026-12-14 14:45')));
+  e.tick('2026-12-14 15:16');
+  assert.equal(e.tdCalls().length, 8);
+});
+
+test('ready message once per day', () => {
+  const e = env({ world: setup1World({ pins: ['2026-12-14 16:00'] }) });
+  e.tick('2026-12-14 15:01');
+  assert.equal(e.tgTexts().length, 1);
+  assert.ok(e.tgTexts()[0].startsWith('GoldBot ระบบพร้อม 14/12/2026 · เทรนด์ 4h ขึ้น · 1h ขึ้น · แนว '));
+  e.tick('2026-12-14 15:16');
+  assert.equal(e.tgTexts().length, 1);
+  assert.equal(e.props.GB_READY_DAY, '2026-12-14');
+  assert.equal(e.statusOf('เทรนด์ 4h'), 'ขึ้น');
+  assert.equal(e.statusOf('ผิดพลาดติดกัน'), 0);
+});
+
+test('signal sent once, logged, and not repeated', () => {
+  const e = env(); // แท่ง 14:45 และ 15:00 เข้าเงื่อนไขทั้งคู่
+  const [p1, p2] = e.world.pinBars;
+  e.tick('2026-12-14 15:01'); // แท่ง 15:00 ยังก่อตัวอยู่ ห้ามใช้
+  const texts = e.tgTexts();
+  assert.equal(texts.length, 2);
+  assert.ok(texts[0].startsWith('GoldBot ระบบพร้อม'));
+  assert.equal(texts[1], signalText(p1.c));
+  assert.equal(e.sheets.signals.rows.length, 2);
+  const row = e.sheets.signals.rows[1];
+  assert.equal(row[0], '2026-12-14 14:45');
+  assert.equal(row[2], 'BUY');
+  assert.equal(row[3], p1.c);
+  assert.equal(e.props.GB_SIGNAL_DAY, '2026-12-14');
+  assert.equal(e.props.GB_LAST_EVAL_T, String(p1.t));
+
+  e.tick('2026-12-14 15:16'); // แท่ง 15:00 ก็เข้าเงื่อนไข แต่วันนี้ส่งไปแล้ว
+  assert.ok(p2);
+  assert.equal(e.tgTexts().length, 2);
+  assert.equal(e.sheets.signals.rows.length, 2);
+  assert.equal(e.props.GB_LAST_EVAL_T, String(p2.t));
+});
+
+test('api error json counts as failure', () => {
+  const bodies = [
+    { code: 200, body: JSON.stringify({ status: 'error', code: 429, message: 'limit' }) },
+    { code: 200, body: '<html>not json</html>' },
+    { code: 503, body: 'Service Unavailable' },
+    { code: 200, body: JSON.stringify({ status: 'ok', meta: {} }) }
+  ];
+  for (const bad of bodies) {
+    const clock = { utc: 0, hideFrom: null };
+    const good = worldTwelve(setup1World({ pins: ['2026-12-14 14:45'] }), clock);
+    let ok = false;
+    const e = env({ twelve: (p) => (ok ? good(p) : bad) });
+    const t = (iso) => { clock.utc = utcOf(iso); e.tick(iso); };
+    t('2026-12-14 15:01');
+    t('2026-12-14 15:06');
+    assert.equal(e.tgTexts().length, 0);
+    t('2026-12-14 15:11');
+    const texts = e.tgTexts();
+    assert.equal(texts.length, 1, bad.body);
+    assert.ok(texts[0].startsWith(FAIL_PREFIX + ': '), texts[0]);
+    assert.equal(e.props.GB_FAIL_COUNT, '3');
+    assert.equal(e.props.GB_LAST_FETCH_BAR, undefined);
+    assert.equal(e.statusOf('ผิดพลาดติดกัน'), 3);
+    assert.ok(!JSON.stringify(e.sheets.status.rows).includes('TEST_KEY'));
+    t('2026-12-14 15:12');
+    assert.equal(e.tgTexts().length, 1); // แจ้งครั้งเดียว
+    assert.equal(e.props.GB_FAIL_COUNT, '4');
+    assert.equal(e.sheets.signals, undefined); // ไม่มีสัญญาณปลอม
+
+    ok = true;
+    t('2026-12-14 15:16');
+    assert.equal(e.props.GB_FAIL_COUNT, '0');
+    assert.equal(e.statusOf('ผิดพลาดติดกัน'), 0);
+  }
+  const e = env({ twelve: () => bodies[0] });
+  for (const iso of ['2026-12-14 15:01', '2026-12-14 15:06', '2026-12-14 15:11']) e.tick(iso);
+  assert.equal(e.tgTexts()[0], FAIL_PREFIX + ': ' + e.statusOf('ข้อผิดพลาดล่าสุด'));
+  assert.match(e.tgTexts()[0], /429/);
+  assert.match(e.tgTexts()[0], /limit/);
+});
+
+test('network error message hides the api key', () => {
+  const e = env({ twelve: (p, url) => { throw new Error('Address unavailable: ' + url); } });
+  e.tick('2026-12-14 15:01');
+  assert.equal(e.props.GB_FAIL_COUNT, '1');
+  const err = e.statusOf('ข้อผิดพลาดล่าสุด');
+  assert.ok(err.includes('Address unavailable'), err);
+  assert.ok(!err.includes('TEST_KEY'), err);
+});
+
+test('lagging bar is caught up without duplicates', () => {
+  const e = env(); // 14:45 และ 15:00 เข้าเงื่อนไข
+  const [p1] = e.world.pinBars;
+  e.clock.hideFrom = thaiToMs('2026-12-14 14:45');
+  e.tick('2026-12-14 15:01'); // API ยังไม่มีแท่ง 14:45
+  assert.equal(e.tgTexts().filter((t) => t.startsWith('GoldBot Setup')).length, 0);
+  assert.equal(e.props.GB_LAST_EVAL_T, String(thaiToMs('2026-12-14 14:30')));
+  e.tick('2026-12-14 15:06'); // แท่งเดิม ไม่ดึงซ้ำ
+  assert.equal(e.tdCalls().length, 4);
+  e.clock.hideFrom = null;
+  e.tick('2026-12-14 15:16');
+  e.tick('2026-12-14 15:31');
+  e.tick('2026-12-14 15:46');
+  const sigs = e.tgTexts().filter((t) => t.startsWith('GoldBot Setup'));
+  assert.deepEqual(sigs, [signalText(p1.c)]);
+  assert.equal(e.sheets.signals.rows.length, 2);
+  assert.equal(e.tgTexts().filter((t) => t.startsWith('GoldBot ระบบพร้อม')).length, 1);
+});
+
+test('backtest writes summary', () => {
+  const e = env({ props: { TWELVE_DATA_KEY: 'TEST_KEY' }, world: setup1World({ pins: ['2026-12-14 14:45'] }) });
+  e.at('2026-12-14 17:01');
+  e.g.backtest();
+  assert.equal(e.tgTexts().length, 0);
+  assert.equal(e.calls.filter((c) => c.host === 'api.telegram.org').length, 0);
+  assert.deepEqual(e.tdCalls().map((x) => x.params.outputsize), ['5000', '1500', '500', '100']);
+  const rows = e.sheets.backtest.rows;
+  const find = (k) => rows.find((r) => r[0] === k);
+  assert.ok(find('จำนวนไม้'));
+  assert.ok(find('อัตราชนะ'));
+  assert.ok(find('กำไรรวม ($ ที่ 0.1 lot)'));
+  assert.ok(find('ช่วงข้อมูล')[1].endsWith(' ถึง 2026-12-14 16:45')); // ไม่รวมแท่ง 17:00 ที่ยังก่อตัว
+  assert.ok(rows.some((r) => r.includes('ข้อมูลย้อนหลังไม่รับประกันอนาคต')));
+  const hi = rows.findIndex((r) => r[0] === 'เวลาแท่ง (ไทย)');
+  assert.ok(hi > 0);
+  const trades = rows.slice(hi + 1);
+  assert.equal(trades.length, 1);
+  assert.equal(trades[0][0], '2026-12-14 14:45');
+  assert.equal(trades[0][2], 'BUY');
+
+  e.g.backtest(); // ล้างแล้วเขียนใหม่ ไม่ต่อท้าย
+  assert.equal(e.sheets.backtest.rows.length, rows.length);
+});
+
+test('findChatId saves the chat id', () => {
+  const e = env({ props: { TELEGRAM_TOKEN: '123:TEST' }, updates: [{ update_id: 1, message: { chat: { id: 7 } } }, { update_id: 2, message: { chat: { id: 42 } } }] });
+  e.g.findChatId();
+  assert.equal(e.props.TELEGRAM_CHAT_ID, '42');
+  assert.equal(e.calls[0].url, 'https://api.telegram.org/bot123:TEST/getUpdates');
+  assert.ok(e.logs.some((l) => l.includes('TELEGRAM_CHAT_ID')));
+
+  const empty = env({ props: { TELEGRAM_TOKEN: '123:TEST' } });
+  assert.throws(() => empty.g.findChatId(), /ส่งข้อความหาบอทก่อน แล้วรันใหม่/);
+  assert.throws(() => env({ props: {} }).g.findChatId(), /ยังไม่ได้ใส่ TELEGRAM_TOKEN/);
+});
+
+test('tick logs and records unexpected errors in status', () => {
+  const e = env({ telegramOk: false });
+  e.at('2026-12-14 15:01');
+  assert.doesNotThrow(() => e.g.tick());
+  assert.equal(e.tdCalls().length, 4);
+  assert.match(e.statusOf('ข้อผิดพลาดล่าสุด'), /Telegram/);
+  assert.ok(!e.statusOf('ข้อผิดพลาดล่าสุด').includes('123:TEST'));
+  assert.ok(e.logs.length > 0);
+  assert.equal(e.props.GB_READY_DAY, undefined); // ส่งไม่สำเร็จ -> ลองใหม่แท่งถัดไป
+});
