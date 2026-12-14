@@ -217,7 +217,7 @@ GB_LAST_EVAL_T = m15[last].t; write status
   4. New Google Sheet → ส่วนขยาย → Apps Script; create files `Logic.gs` and `Bot.gs`, paste the contents of `gold-bot/Logic.js` and `gold-bot/Bot.js`; save.
   5. การตั้งค่าโปรเจกต์ (⚙) → Script Properties: `TWELVE_DATA_KEY`, `TELEGRAM_TOKEN`; run `findChatId` (fills `TELEGRAM_CHAT_ID`); explain the Google permission screen (Advanced → Go to project).
   6. Run `setup` → expect the "ตั้งค่าเสร็จ" Telegram message; daily "ระบบพร้อม" at ~14:00 on weekdays — missing it means check `status` tab / Executions.
-  7. Run `backtest` → read the `backtest` tab; what each row means; ~7 weeks is a small sample.
+  7. Run `backtest` → read the `backtest` tab; what each row means; ~10–11 weeks is a small sample.
   8. Quota table (≈160 credits/day vs 800 free; backtest uses 4); how to stop (delete trigger in ทริกเกอร์ ⏰); troubleshooting table (403, 429, no Telegram, wrong chat id, permission).
   9. Never paste keys into GitHub, chat, or the Sheet.
 - [ ] **Step 2: Add root README link section and update spec status.**
