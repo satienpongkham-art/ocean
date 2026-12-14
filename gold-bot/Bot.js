@@ -13,7 +13,10 @@
 var GB_LIVE_SIZES = { m15: 300, h1: 300, h4: 300, d1: 10 };
 var GB_BACKTEST_SIZES = { m15: 5000, h1: 1500, h4: 500, d1: 100 };
 var GB_BAR_MS = 15 * 60000;
-var GB_SIGNAL_HEADER = ['เวลาแท่ง (ไทย)', 'setup', 'ทิศ', 'เข้า', 'SL', 'TP'];
+var GB_SIGNAL_HEADER = ['เวลาแท่ง (ไทย)', 'setup', 'ทิศ', 'เข้า', 'SL', 'TP', 'หมายเหตุ'];
+var GB_STALE_MS = 20 * 60000; // สัญญาณที่แท่งปิดนานกว่านี้แล้ว ไม่ส่ง Telegram (บันทึกในชีตอย่างเดียว)
+var GB_NOTE_SENT = 'แจ้งแล้ว';
+var GB_NOTE_STALE = 'ไม่แจ้ง: ช้าเกิน 20 นาที';
 var GB_KV_HEADER = ['หัวข้อ', 'ค่า'];
 var GB_SETUP_TEXT = 'GoldBot ตั้งค่าเสร็จ ✅ จะหาสัญญาณ 14:00–24:00 เวลาไทย (จ.–ศ.) · ระบบนี้ไม่ส่งออเดอร์';
 var GB_FAIL_TEXT = 'GoldBot ดึงข้อมูลไม่สำเร็จ 3 รอบติดกัน: ';
@@ -136,7 +139,12 @@ function runTick_(nowUtcMs) {
   } catch (e) {
     var n = numProp_('GB_FAIL_COUNT') + 1;
     sp.setProperty('GB_FAIL_COUNT', String(n));
-    if (n === 3) sendTelegram_(GB_FAIL_TEXT + errText_(e)); // แจ้งก่อน เพื่อไม่ให้ชีตที่ล้มเหลวกลบการแจ้งเตือน
+    // แจ้งครั้งเดียวต่อช่วงที่ล้มเหลว; ตั้งธงหลังส่งสำเร็จเท่านั้น (ส่งไม่ได้ -> ลองใหม่รอบถัดไป)
+    // แจ้งก่อนเขียนชีต เพื่อไม่ให้ชีตที่ล้มเหลวกลบการแจ้งเตือน
+    if (n >= 3 && sp.getProperty('GB_FAIL_ALERTED') !== '1') {
+      sendTelegram_(GB_FAIL_TEXT + errText_(e));
+      sp.setProperty('GB_FAIL_ALERTED', '1');
+    }
     try {
       writeStatus_(nowT, null, null, n, errText_(e));
     } catch (e2) {
@@ -145,6 +153,7 @@ function runTick_(nowUtcMs) {
     return;
   }
   sp.setProperties({ GB_FAIL_COUNT: '0', GB_LAST_FETCH_BAR: String(barT) });
+  sp.deleteProperty('GB_FAIL_ALERTED');
 
   var ctx = buildContext(data);
   var m15 = ctx.m15;
@@ -172,9 +181,11 @@ function runTick_(nowUtcMs) {
   if (signalDay) used[signalDay] = true;
   var sigs = scanSignals(ctx, from, last, used);
   for (var i = 0; i < sigs.length; i++) {
-    sendTelegram_(formatSignal(sigs[i]));
+    // สัญญาณที่ช้าเกิน 20 นาที (เช่นรันครั้งแรกกลางช่วง หรือส่งไม่สำเร็จจนเลยเวลา) ราคาอาจไปไกลแล้ว: บันทึกอย่างเดียว
+    var fresh = sigs[i].closeT >= nowT - GB_STALE_MS;
+    if (fresh) sendTelegram_(formatSignal(sigs[i]));
     sp.setProperty('GB_SIGNAL_DAY', sigs[i].day); // บันทึกก่อนเขียนชีต เพื่อไม่ส่งซ้ำแม้ชีตล้มเหลว
-    sheet_('signals', GB_SIGNAL_HEADER).appendRow(signalRow_(sigs[i]));
+    sheet_('signals', GB_SIGNAL_HEADER).appendRow(signalRow_(sigs[i]).concat([fresh ? GB_NOTE_SENT : GB_NOTE_STALE]));
   }
   sp.setProperty('GB_LAST_EVAL_T', String(Math.max(lastEval, m15[last].t)));
   writeStatus_(nowT, m15[last].t, view, 0, '');

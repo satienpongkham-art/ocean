@@ -55,6 +55,14 @@ test('prevDayHL returns yesterday, null when none', () => {
   assert.equal(g.prevDayHL(d1, T('2026-12-10 00:00')), null);
 });
 
+test('prevDayHL skips weekend daily bars', () => {
+  // 2026-12-11 = ศุกร์, 2026-12-13 = อาทิตย์ -> วันจันทร์ 14 ต้องได้ของวันศุกร์
+  const d1 = g.parseBars([bar('2026-12-13', 5, 6, 4, 5), bar('2026-12-11', 1, 9, 0.5, 2)]);
+  const r = g.prevDayHL(d1, T('2026-12-14 00:00'));
+  assert.equal(r.h, 9);
+  assert.equal(r.l, 0.5);
+});
+
 test('no lookahead on HTF', () => {
   const build = (lastClose) => {
     const h1 = g.parseBars(series('2026-12-11 07:00:00', 60, 80, (i) => 2000 + i)); // แท่งท้ายเปิด 14:00 วันที่ 14
@@ -139,9 +147,7 @@ function buildSetup3(h4Up, h4n = 60, p) {
   const lastOpen = T('2026-12-14 14:45');
   const start = fmtThai(lastOpen - 59 * 15 * 60000);
   const m15 = g.parseBars(series(start, 15, 59, (i) => 2090 + 0.2 * i));
-  const e1 = g.ema(m15.map((x) => x.c), 20).pop();
   m15.push({ t: lastOpen, o: 2101.5, h: 2102.1, l: 2097.5, c: 2102 });
-  void e1;
   const h1 = g.parseBars(series('2026-12-10 00:00:00', 60, 80, (i) => 2200 - i));
   const h4 = g.parseBars(series('2026-11-30 00:00:00', 240, h4n, (i) => (h4Up ? 1900 + 4 * i : 2300 - 4 * i)));
   const d1 = g.parseBars([bar('2026-12-10', 2100, 2150, 2090, 2120), bar('2026-12-11', 2100, 2200, 2098, 2150)]);

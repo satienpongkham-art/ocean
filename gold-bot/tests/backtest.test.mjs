@@ -39,6 +39,40 @@ test('force close at 04:00', () => {
   assert.equal(r.usd, 17);
 });
 
+test('summer Friday: market closes before 04:00 -> exit at last close before the break', () => {
+  // 2026-07-10 = ศุกร์ · แท่งสุดท้ายก่อนตลาดปิดสุดสัปดาห์คือ เสาร์ 03:45 · แท่งถัดไป จันทร์ 05:00
+  const sig = { k: 0, dir: 1, entry: 2000, sl: 1995, tp: 2010, closeT: T('2026-07-10 23:45') };
+  const r = g.simulateTrade([
+    mk('2026-07-10 23:30', 2000, 2000, 2000, 2000),
+    mk('2026-07-10 23:45', 2000, 2002, 1999, 2001),
+    mk('2026-07-11 03:30', 2001, 2003, 2000, 2002),
+    mk('2026-07-11 03:45', 2002, 2004, 2001, 2003.5),
+    mk('2026-07-13 05:00', 1990, 1991, 1980, 1985) // gap ชน SL แต่ต้องปิดตามเวลาก่อน
+  ], sig);
+  assert.equal(r.result, 'TIME');
+  assert.equal(r.exit, 2003.5);
+  assert.equal(r.exitT, T('2026-07-11 04:00'));
+  assert.equal(r.usd, 32);
+});
+
+test('weekday summer break: no 04:00 bar -> exit at 03:45 close', () => {
+  const sig = { k: 0, dir: -1, entry: 2000, sl: 2005, tp: 1990, closeT: T('2026-07-14 22:15') };
+  const r = g.simulateTrade([
+    mk('2026-07-14 22:00', 2000, 2000, 2000, 2000),
+    mk('2026-07-15 03:45', 2000, 2001, 1998, 1999),
+    mk('2026-07-15 05:00', 1999, 2001, 1997, 2000)
+  ], sig);
+  assert.equal(r.result, 'TIME');
+  assert.equal(r.exit, 1999);
+  assert.equal(r.exitT, T('2026-07-15 04:00'));
+  assert.equal(r.usd, 7);
+});
+
+test('tradeUsd never returns -0', () => {
+  const r = g.tradeUsd({ entry: 2000, dir: -1 }, 2000, { LOT: 0.1, OZ_PER_LOT: 100, SPREAD_PRICE: 0 });
+  assert.ok(Object.is(r, 0), String(Object.is(r, -0) ? '-0' : r));
+});
+
 test('end of data -> OPEN', () => {
   const r = g.simulateTrade([entryBar, mk('2026-12-14 15:00', 2000, 2001, 1999, 2000)], buy);
   assert.equal(r.result, 'OPEN');

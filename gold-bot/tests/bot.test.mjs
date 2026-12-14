@@ -10,7 +10,9 @@ const utcOf = (isoThai) => thaiToMs(isoThai) - H7; // เวลาไทย -> U
 const PROPS = { TWELVE_DATA_KEY: 'TEST_KEY', TELEGRAM_TOKEN: '123:TEST', TELEGRAM_CHAT_ID: '42' };
 const SETUP_TEXT = 'GoldBot ตั้งค่าเสร็จ ✅ จะหาสัญญาณ 14:00–24:00 เวลาไทย (จ.–ศ.) · ระบบนี้ไม่ส่งออเดอร์';
 const FAIL_PREFIX = 'GoldBot ดึงข้อมูลไม่สำเร็จ 3 รอบติดกัน';
-const SIGNAL_HEADER = ['เวลาแท่ง (ไทย)', 'setup', 'ทิศ', 'เข้า', 'SL', 'TP'];
+const SIGNAL_HEADER = ['เวลาแท่ง (ไทย)', 'setup', 'ทิศ', 'เข้า', 'SL', 'TP', 'หมายเหตุ'];
+const NOTE_SENT = 'แจ้งแล้ว';
+const NOTE_STALE = 'ไม่แจ้ง: ช้าเกิน 20 นาที';
 const KEY_OF = { '15min': 'm15', '1h': 'h1', '4h': 'h4', '1day': 'd1' };
 
 // Twelve Data จำลองที่เคารพเวลา: ส่งเฉพาะแท่งที่เปิดแล้ว ณ clock.utc (รวมแท่งที่กำลังก่อตัว เหมือน API จริง)
@@ -134,6 +136,8 @@ test('signal sent once, logged, and not repeated', () => {
   assert.equal(row[0], "'2026-12-14 14:45"); // ' = เก็บเป็นข้อความใน Sheets
   assert.equal(row[2], 'BUY');
   assert.equal(row[3], p1.c);
+  assert.equal(row.length, 7);
+  assert.equal(row[6], NOTE_SENT);
   assert.equal(e.props.GB_SIGNAL_DAY, '2026-12-14');
   assert.equal(e.props.GB_LAST_EVAL_T, String(p1.t));
 
@@ -242,6 +246,7 @@ test('failed signal send is retried on the next bar and sent once', () => {
   const delivered = e.calls.filter((c) => c.method === 'sendMessage' && c.ok && c.payload.text.startsWith('GoldBot Setup'));
   assert.deepEqual(delivered.map((c) => c.payload.text), [signalText(p1.c)]);
   assert.equal(e.sheets.signals.rows.length, 2);
+  assert.equal(e.sheets.signals.rows[1][6], NOTE_SENT);
   assert.equal(e.calls.filter((c) => c.ok && c.payload.text.startsWith('GoldBot ระบบพร้อม')).length, 1);
 });
 
@@ -262,7 +267,79 @@ test('lagging bar is caught up without duplicates', () => {
   const sigs = e.tgTexts().filter((t) => t.startsWith('GoldBot Setup'));
   assert.deepEqual(sigs, [signalText(p1.c)]);
   assert.equal(e.sheets.signals.rows.length, 2);
+  assert.equal(e.sheets.signals.rows[1][6], NOTE_SENT);
   assert.equal(e.tgTexts().filter((t) => t.startsWith('GoldBot ระบบพร้อม')).length, 1);
+});
+
+test('signal older than 20 minutes is logged but not sent', () => {
+  const world = setup1World({ pins: ['2026-12-14 19:15'], until: '2026-12-14 20:15' });
+  const e = env({ world });
+  const [pin] = world.pinBars;
+  e.tick('2026-12-14 20:14'); // รันครั้งแรกของวัน: แท่ง 19:15 ปิด 19:30 ช้าเกิน 20 นาทีแล้ว
+  assert.equal(e.tgTexts().filter((t) => t.startsWith('GoldBot Setup')).length, 0);
+  assert.equal(e.tgTexts().filter((t) => t.startsWith('GoldBot ระบบพร้อม')).length, 1);
+  assert.equal(e.sheets.signals.rows.length, 2);
+  const row = e.sheets.signals.rows[1];
+  assert.equal(row[0], "'2026-12-14 19:15");
+  assert.equal(row[3], pin.c);
+  assert.equal(row[6], NOTE_STALE);
+  assert.equal(e.props.GB_SIGNAL_DAY, '2026-12-14'); // ใช้สิทธิ์ของวันนี้แล้ว
+  e.tick('2026-12-14 20:16');
+  assert.equal(e.tgTexts().filter((t) => t.startsWith('GoldBot Setup')).length, 0);
+  assert.equal(e.sheets.signals.rows.length, 2);
+});
+
+test('failed signal send that becomes stale is logged, not sent', () => {
+  let down = true;
+  const e = env({ world: setup1World({ pins: ['2026-12-14 14:45'] }), telegramOk: (p) => !(down && p.text.startsWith('GoldBot Setup')) });
+  assert.throws(() => e.tick('2026-12-14 15:01'), /Telegram/);
+  assert.throws(() => e.tick('2026-12-14 15:16'), /Telegram/); // แท่ง 14:45 ปิด 15:00 ยังไม่เกิน 20 นาที
+  down = false;
+  e.tick('2026-12-14 15:31'); // เกิน 20 นาทีแล้ว
+  assert.equal(e.calls.filter((c) => c.ok && c.payload.text.startsWith('GoldBot Setup')).length, 0);
+  assert.equal(e.sheets.signals.rows.length, 2);
+  assert.equal(e.sheets.signals.rows[1][0], "'2026-12-14 14:45");
+  assert.equal(e.sheets.signals.rows[1][6], NOTE_STALE);
+  assert.equal(e.props.GB_SIGNAL_DAY, '2026-12-14');
+});
+
+test('failed fail-alert is retried once and cleared after a good fetch', () => {
+  const clock = { utc: 0, hideFrom: null };
+  const good = worldTwelve(setup1World({ pins: ['2026-12-14 14:45'], until: '2026-12-14 16:00' }), clock);
+  let ok = false;
+  let tgDown = true;
+  const e = env({
+    twelve: (p) => (ok ? good(p) : { code: 503, body: 'down' }),
+    telegramOk: (p) => !(tgDown && p.text.startsWith(FAIL_PREFIX))
+  });
+  const t = (iso) => { clock.utc = utcOf(iso); e.tick(iso); };
+  const alerts = () => e.calls.filter((c) => c.method === 'sendMessage' && c.ok && c.payload.text.startsWith(FAIL_PREFIX));
+  t('2026-12-14 15:01');
+  t('2026-12-14 15:06');
+  assert.throws(() => t('2026-12-14 15:11'), /Telegram/); // รอบที่ 3: ส่งแจ้งเตือนไม่สำเร็จ
+  assert.equal(e.props.GB_FAIL_COUNT, '3');
+  assert.equal(e.props.GB_FAIL_ALERTED, undefined);
+  assert.equal(alerts().length, 0);
+  tgDown = false;
+  t('2026-12-14 15:12'); // รอบที่ 4: ส่งได้
+  assert.equal(alerts().length, 1);
+  assert.equal(e.props.GB_FAIL_ALERTED, '1');
+  t('2026-12-14 15:13'); // รอบที่ 5: ไม่ส่งซ้ำ
+  assert.equal(alerts().length, 1);
+  assert.equal(e.props.GB_FAIL_COUNT, '5');
+
+  ok = true;
+  t('2026-12-14 15:16');
+  assert.equal(e.props.GB_FAIL_COUNT, '0');
+  assert.equal(e.props.GB_FAIL_ALERTED, undefined);
+
+  ok = false; // ล้มเหลวรอบใหม่ แจ้งได้อีกครั้ง
+  t('2026-12-14 15:31');
+  t('2026-12-14 15:36');
+  assert.equal(alerts().length, 1);
+  t('2026-12-14 15:41');
+  assert.equal(alerts().length, 2);
+  assert.equal(e.props.GB_FAIL_ALERTED, '1');
 });
 
 test('backtest writes summary', () => {

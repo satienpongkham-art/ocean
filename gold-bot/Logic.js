@@ -187,10 +187,10 @@ function swingLevels(h4, i, lookback, count) {
   return out;
 }
 
-// แท่งรายวันล่าสุดที่ t < dayStartMs
+// แท่งรายวันล่าสุดที่ t < dayStartMs (ข้ามแท่งวันเสาร์/อาทิตย์)
 function prevDayHL(d1, dayStartMs) {
   for (var i = d1.length - 1; i >= 0; i--) {
-    if (d1[i].t < dayStartMs) return { h: d1[i].h, l: d1[i].l };
+    if (d1[i].t < dayStartMs && isWeekday(d1[i].t)) return { h: d1[i].h, l: d1[i].l };
   }
   return null;
 }
@@ -308,16 +308,27 @@ function formatReady(view, thaiNowMs) {
 function tradeUsd(sig, exit, p) {
   var mult = p.LOT * p.OZ_PER_LOT;
   var usd = (exit - sig.entry) * sig.dir * mult - p.SPREAD_PRICE * mult;
-  return Math.round(usd * 100) / 100;
+  var r = Math.round(usd * 100) / 100;
+  return r === 0 ? 0 : r; // ไม่คืน -0
+}
+
+// เวลาไทย FORCE_CLOSE_MIN (04:00) ครั้งแรกที่อยู่หลัง closeT อย่างเคร่งครัด
+function forceCloseDeadline(closeT, p) {
+  var d = closeT - (((closeT % 86400000) + 86400000) % 86400000) + p.FORCE_CLOSE_MIN * 60000;
+  return d > closeT ? d : d + 86400000;
 }
 
 // เดินแท่งหลังสัญญาณ: บังคับปิดตามเวลาก่อน แล้ว SL ก่อน TP ในแท่งเดียวกัน (แบบระมัดระวัง)
+// ถ้าไม่มีแท่ง 04:00 (ตลาดพัก/ปิดสุดสัปดาห์) ปิดที่ราคาปิดของแท่งสุดท้ายก่อนเส้นตาย โดยเวลาออก = เส้นตาย
 function simulateTrade(m15, sig, p) {
   p = p || GB;
+  var closeT = sig.closeT !== undefined ? sig.closeT : m15[sig.k].t + 15 * 60000;
+  var deadline = forceCloseDeadline(closeT, p);
   for (var j = sig.k + 1; j < m15.length; j++) {
     var b = m15[j];
-    if (shouldForceClose(minuteOfDay(b.t), p.FORCE_CLOSE_MIN, p.START_MIN)) {
-      return { exitT: b.t, exit: b.o, result: 'TIME', usd: tradeUsd(sig, b.o, p) };
+    if (b.t >= deadline) {
+      var px = b.t === deadline ? b.o : m15[j - 1].c;
+      return { exitT: deadline, exit: px, result: 'TIME', usd: tradeUsd(sig, px, p) };
     }
     var slHit = sig.dir > 0 ? b.l <= sig.sl : b.h >= sig.sl;
     var tpHit = sig.dir > 0 ? b.h >= sig.tp : b.l <= sig.tp;
