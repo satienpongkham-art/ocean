@@ -18,6 +18,10 @@ test('parseBars sorts ascending and parses date-only', () => {
   assert.equal(g.parseBars([bar('2026-12-14', 1, 2, 1, 1)])[0].t, Date.UTC(2026, 11, 14));
   assert.throws(() => g.parseBars([{ close: 'x' }]), /ข้อมูลแท่งไม่ถูกต้อง/);
   assert.throws(() => g.parseBars([]), /ข้อมูลแท่งไม่ถูกต้อง/);
+  for (const bad of ['', null, undefined, '  ']) {
+    assert.throws(() => g.parseBars([{ ...bar('2026-12-14 14:00:00', 1, 2, 1, 1), close: bad }]), /ข้อมูลแท่งไม่ถูกต้อง/);
+  }
+  assert.throws(() => g.parseBars([{ ...bar('2026-12-14 14:00:00', 1, 2, 1, 1), datetime: '' }]), /ข้อมูลแท่งไม่ถูกต้อง/);
 });
 
 test('lastClosedIndex excludes forming bar', () => {
@@ -128,4 +132,60 @@ test('formatReady exact', () => {
     'GoldBot ระบบพร้อม 14/12/2026 · เทรนด์ 4h ขึ้น · 1h ลง · แนว 2650.10 / 2633.40'
   );
   assert.ok(g.formatReady({ trendH4: 0, trendH1: 0, levels: null }, now).endsWith('4h ไม่ชัด · 1h ไม่ชัด · แนว -'));
+});
+
+// ---- Setup 3 end-to-end: H1 ลง (Setup 1 ยิงไม่ได้) แต่ H4 ขึ้น/ลงตามพารามิเตอร์ ----
+function buildSetup3(h4Up, h4n = 60, p) {
+  const lastOpen = T('2026-12-14 14:45');
+  const start = fmtThai(lastOpen - 59 * 15 * 60000);
+  const m15 = g.parseBars(series(start, 15, 59, (i) => 2090 + 0.2 * i));
+  const e1 = g.ema(m15.map((x) => x.c), 20).pop();
+  m15.push({ t: lastOpen, o: 2101.5, h: 2102.1, l: 2097.5, c: 2102 });
+  void e1;
+  const h1 = g.parseBars(series('2026-12-10 00:00:00', 60, 80, (i) => 2200 - i));
+  const h4 = g.parseBars(series('2026-11-30 00:00:00', 240, h4n, (i) => (h4Up ? 1900 + 4 * i : 2300 - 4 * i)));
+  const d1 = g.parseBars([bar('2026-12-10', 2100, 2150, 2090, 2120), bar('2026-12-11', 2100, 2200, 2098, 2150)]);
+  return { ctx: g.buildContext({ m15, h1, h4, d1 }, p), k: 59 };
+}
+
+test('setup3 end-to-end at PDL', () => {
+  const { ctx, k } = buildSetup3(true);
+  const v = g.marketView(ctx, T('2026-12-14 15:00'));
+  assert.equal(v.trend, 0); // Setup 1 ยิงไม่ได้
+  assert.equal(v.trendH4, 1);
+  const s = g.signalAt(ctx, k);
+  assert.ok(s);
+  assert.equal(s.setup, 3);
+  assert.equal(s.dir, 1);
+  near(s.entry, 2102);
+  near(s.sl, 2097);
+  near(s.tp, 2112);
+  assert.equal(g.signalAt(buildSetup3(false).ctx, k), null); // H4 ลง + ตัวกรองเปิด
+});
+
+test('signalAt requires HTF trend data even with filter off', () => {
+  const off = Object.assign({}, g.GB, { SETUP3_TREND_FILTER: false });
+  assert.ok(g.signalAt(buildSetup3(true, 60, off).ctx, 59)); // มีข้อมูลพอ -> ยิงได้
+  assert.equal(g.signalAt(buildSetup3(true, 40, off).ctx, 59), null); // H4 EMA50 ยังไม่พร้อม
+});
+
+test('marketView level order, labels and cap', () => {
+  const hi = Array(12).fill(20), lo = Array(12).fill(10);
+  hi[3] = 29; hi[7] = 28; lo[7] = 5; lo[4] = 3;
+  const t0 = T('2026-12-01 00:00');
+  const h4 = hi.map((h, i) => ({ t: t0 + i * 240 * 60000, o: 15, h, l: lo[i], c: 15 }));
+  const d1 = [{ t: T('2026-12-11 00:00'), o: 45, h: 50, l: 40, c: 45 }];
+  const at = T('2026-12-14 15:00');
+  const v = g.marketView(g.buildContext({ m15: [], h1: [], h4, d1 }), at);
+  assert.deepEqual(Array.from(v.levels.map((x) => x.label)), ['PDH', 'PDL', 'H4H1', 'H4L1', 'H4L2', 'H4H2']);
+  assert.deepEqual(Array.from(v.levels.map((x) => x.price)), [50, 40, 28, 5, 3, 29]);
+  const capped = g.marketView(g.buildContext({ m15: [], h1: [], h4, d1 }, Object.assign({}, g.GB, { SWING_COUNT: 1 })), at);
+  assert.deepEqual(Array.from(capped.levels.map((x) => x.label)), ['PDH', 'PDL', 'H4H1', 'H4L1']);
+});
+
+test('scanSignals clamps range', () => {
+  const { ctx, k } = buildSetup1('2026-12-14 14:45');
+  const r = g.scanSignals(ctx, -5, 9999, {});
+  assert.equal(r.length, 1);
+  assert.equal(r[0].k, k);
 });

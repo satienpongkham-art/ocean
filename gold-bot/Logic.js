@@ -117,6 +117,12 @@ function isWeekday(tMs) {
 
 var GB_BAD_BARS = 'ข้อมูลแท่งไม่ถูกต้อง';
 
+// ว่าง/null/undefined ต้องเป็น NaN ไม่ใช่ 0
+function gbNum(x) {
+  if (x === null || x === undefined || String(x).trim() === '') return NaN;
+  return Number(x);
+}
+
 // values จาก Twelve Data (ใหม่สุดมาก่อน) -> Bar[] เรียงเก่าไปใหม่ {t,o,h,l,c}
 function parseBars(values) {
   if (!values || !values.length) throw new Error(GB_BAD_BARS);
@@ -128,7 +134,7 @@ function parseBars(values) {
     if (!m) throw new Error(GB_BAD_BARS);
     var b = {
       t: Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)),
-      o: Number(v.open), h: Number(v.high), l: Number(v.low), c: Number(v.close)
+      o: gbNum(v.open), h: gbNum(v.high), l: gbNum(v.low), c: gbNum(v.close)
     };
     if (isNaN(b.o) || isNaN(b.h) || isNaN(b.l) || isNaN(b.c)) throw new Error(GB_BAD_BARS);
     out.push(b);
@@ -205,6 +211,10 @@ function buildContext(data, p) {
   };
 }
 
+function trendReady(emaArr, i, slopeBars) {
+  return i >= 0 && i >= slopeBars && !isNaN(emaArr[i]) && !isNaN(emaArr[i - slopeBars]);
+}
+
 function marketView(ctx, atMs) {
   var p = ctx.p;
   var i1 = lastClosedIndex(ctx.h1, 60, atMs);
@@ -223,7 +233,8 @@ function marketView(ctx, atMs) {
       else { nl++; levels.push({ price: sw[s].price, label: 'H4L' + nl }); }
     }
   }
-  return { trendH4: trendH4, trendH1: trendH1, trend: confirmedTrend(trendH4, trendH1), levels: levels };
+  var trendOk = trendReady(ctx.emaH1, i1, p.EMA_SLOPE_BARS) && trendReady(ctx.emaH4, i4, p.EMA_SLOPE_BARS);
+  return { trendH4: trendH4, trendH1: trendH1, trend: confirmedTrend(trendH4, trendH1), trendOk: trendOk, levels: levels };
 }
 
 // สัญญาณของแท่ง 15m ที่ปิดแล้วที่ดัชนี k (สะท้อน mt5/GoldDaySetup.mq5 OnNewBar)
@@ -237,6 +248,7 @@ function signalAt(ctx, k) {
   var e20 = ctx.ema20[k];
   if (isNaN(e20)) return null;
   var view = marketView(ctx, closeT);
+  if (!view.trendOk) return null; // เหมือน MT5: EMA เทรนด์ยังไม่พร้อม
   var touch = pointsToPrice(p.TOUCH_POINTS);
   var s1 = 0, s3 = 0;
   if (p.USE_SETUP1) {
@@ -262,7 +274,7 @@ function scanSignals(ctx, fromK, toK, usedDays) {
   var used = {}, key;
   for (key in (usedDays || {})) { if (usedDays[key]) used[key] = true; }
   var out = [];
-  for (var k = Math.max(1, fromK); k <= toK; k++) {
+  for (var k = Math.max(1, fromK), end = Math.min(toK, ctx.m15.length - 1); k <= end; k++) {
     var day = dayKey(ctx.m15[k].t);
     if (used[day]) continue;
     var s = signalAt(ctx, k);
