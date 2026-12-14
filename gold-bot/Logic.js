@@ -302,3 +302,57 @@ function formatReady(view, thaiNowMs) {
   return 'GoldBot ระบบพร้อม ' + date + ' · เทรนด์ 4h ' + trendWord(view.trendH4) +
     ' · 1h ' + trendWord(view.trendH1) + ' · แนว ' + (lv.length ? lv.join(' / ') : '-');
 }
+
+// ---- จำลองเทรดและสรุปผลสำหรับ backtest ----
+
+function tradeUsd(sig, exit, p) {
+  var mult = p.LOT * p.OZ_PER_LOT;
+  var usd = (exit - sig.entry) * sig.dir * mult - p.SPREAD_PRICE * mult;
+  return Math.round(usd * 100) / 100;
+}
+
+// เดินแท่งหลังสัญญาณ: บังคับปิดตามเวลาก่อน แล้ว SL ก่อน TP ในแท่งเดียวกัน (แบบระมัดระวัง)
+function simulateTrade(m15, sig, p) {
+  p = p || GB;
+  for (var j = sig.k + 1; j < m15.length; j++) {
+    var b = m15[j];
+    if (shouldForceClose(minuteOfDay(b.t), p.FORCE_CLOSE_MIN, p.START_MIN)) {
+      return { exitT: b.t, exit: b.o, result: 'TIME', usd: tradeUsd(sig, b.o, p) };
+    }
+    var slHit = sig.dir > 0 ? b.l <= sig.sl : b.h >= sig.sl;
+    var tpHit = sig.dir > 0 ? b.h >= sig.tp : b.l <= sig.tp;
+    if (slHit) return { exitT: b.t, exit: sig.sl, result: 'SL', usd: tradeUsd(sig, sig.sl, p) };
+    if (tpHit) return { exitT: b.t, exit: sig.tp, result: 'TP', usd: tradeUsd(sig, sig.tp, p) };
+  }
+  return { exitT: null, exit: null, result: 'OPEN', usd: 0 };
+}
+
+function summarize(trades) {
+  var s = { count: 0, wins: 0, losses: 0, timeouts: 0, open: 0, winRate: 0, totalUsd: 0, maxLossStreak: 0 };
+  var streak = 0, total = 0;
+  for (var i = 0; i < trades.length; i++) {
+    var t = trades[i];
+    if (t.result === 'OPEN') { s.open++; continue; }
+    s.count++;
+    if (t.result === 'TIME') s.timeouts++;
+    total += t.usd;
+    if (t.usd > 0) s.wins++;
+    if (t.usd < 0) { s.losses++; streak++; if (streak > s.maxLossStreak) s.maxLossStreak = streak; }
+    else streak = 0;
+  }
+  s.winRate = s.count ? s.wins / s.count : 0;
+  s.totalUsd = Math.round(total * 100) / 100;
+  return s;
+}
+
+function runBacktest(ctx) {
+  var sigs = scanSignals(ctx, 1, ctx.m15.length - 1, {});
+  var trades = [];
+  for (var i = 0; i < sigs.length; i++) {
+    var sig = sigs[i], r = simulateTrade(ctx.m15, sig, ctx.p), t = {}, key;
+    for (key in sig) t[key] = sig[key];
+    for (key in r) t[key] = r[key];
+    trades.push(t);
+  }
+  return { trades: trades, summary: summarize(trades) };
+}
