@@ -17,6 +17,7 @@ var GB_SIGNAL_HEADER = ['เวลาแท่ง (ไทย)', 'setup', 'ทิ
 var GB_KV_HEADER = ['หัวข้อ', 'ค่า'];
 var GB_SETUP_TEXT = 'GoldBot ตั้งค่าเสร็จ ✅ จะหาสัญญาณ 14:00–24:00 เวลาไทย (จ.–ศ.) · ระบบนี้ไม่ส่งออเดอร์';
 var GB_FAIL_TEXT = 'GoldBot ดึงข้อมูลไม่สำเร็จ 3 รอบติดกัน: ';
+var GB_RESULT_TEXT = { TP: 'ถึงเป้า', SL: 'โดนตัดขาดทุน', TIME: 'ปิดตามเวลา', OPEN: 'ยังเปิดอยู่' };
 
 // ---- ฟังก์ชันที่ผู้ใช้กด Run ได้ ----
 
@@ -55,6 +56,8 @@ function findChatId() {
 }
 
 // เรียกโดยตัวตั้งเวลา ทุก 5 นาที; ข้อผิดพลาดที่ไม่คาดคิดจะถูกบันทึกใน log และชีต status
+// แล้วโยนต่อ เพื่อให้ Apps Script ส่งอีเมลแจ้งเตือนเมื่อทริกเกอร์ล้มเหลว
+// (ดึงข้อมูลไม่สำเร็จจัดการภายใน runTick_ แล้ว ไม่ถูกโยนมาถึงตรงนี้)
 function tick() {
   try {
     runTick_(Date.now());
@@ -65,8 +68,8 @@ function tick() {
       writeStatus_(thaiMs(Date.now()), null, null, numProp_('GB_FAIL_COUNT'), msg);
     } catch (e2) {
       Logger.log('บันทึกชีต status ไม่สำเร็จ: ' + errText_(e2));
-      throw e;
     }
+    throw e;
   }
 }
 
@@ -97,9 +100,9 @@ function backtest() {
   for (var i = 0; i < r.trades.length; i++) {
     var t = r.trades[i];
     table.push(signalRow_(t).concat([
-      t.result,
+      GB_RESULT_TEXT[t.result] || t.result,
       t.exit === null ? '-' : round2_(t.exit),
-      t.exitT === null ? '-' : fmtThai_(t.exitT),
+      t.exitT === null ? '-' : cellTime_(t.exitT),
       t.usd
     ]));
   }
@@ -133,8 +136,12 @@ function runTick_(nowUtcMs) {
   } catch (e) {
     var n = numProp_('GB_FAIL_COUNT') + 1;
     sp.setProperty('GB_FAIL_COUNT', String(n));
-    writeStatus_(nowT, null, null, n, errText_(e));
-    if (n === 3) sendTelegram_(GB_FAIL_TEXT + errText_(e));
+    if (n === 3) sendTelegram_(GB_FAIL_TEXT + errText_(e)); // แจ้งก่อน เพื่อไม่ให้ชีตที่ล้มเหลวกลบการแจ้งเตือน
+    try {
+      writeStatus_(nowT, null, null, n, errText_(e));
+    } catch (e2) {
+      Logger.log('บันทึกชีต status ไม่สำเร็จ: ' + errText_(e2));
+    }
     return;
   }
   sp.setProperties({ GB_FAIL_COUNT: '0', GB_LAST_FETCH_BAR: String(barT) });
@@ -254,8 +261,8 @@ function writeStatus_(nowT, lastBarT, view, failCount, err) {
   if (view && view.levels) for (var i = 0; i < view.levels.length; i++) lv.push(view.levels[i].price.toFixed(2));
   var rows = [
     GB_KV_HEADER,
-    ['รันล่าสุด', fmtThai_(nowT)],
-    ['แท่งล่าสุด', lastBarT === null ? '-' : fmtThai_(lastBarT)],
+    ['รันล่าสุด', cellTime_(nowT)],
+    ['แท่งล่าสุด', lastBarT === null ? '-' : cellTime_(lastBarT)],
     ['เทรนด์ 4h', view ? trendWord(view.trendH4) : '-'],
     ['เทรนด์ 1h', view ? trendWord(view.trendH1) : '-'],
     ['แนว', lv.length ? lv.join(' / ') : '-'],
@@ -268,7 +275,7 @@ function writeStatus_(nowT, lastBarT, view, failCount, err) {
 }
 
 function signalRow_(sig) {
-  return [fmtThai_(sig.t), sig.setup, sig.dir > 0 ? 'BUY' : 'SELL', round2_(sig.entry), round2_(sig.sl), round2_(sig.tp)];
+  return [cellTime_(sig.t), sig.setup, sig.dir > 0 ? 'BUY' : 'SELL', round2_(sig.entry), round2_(sig.sl), round2_(sig.tp)];
 }
 
 // Thai-local ms -> 'YYYY-MM-DD HH:MM'
@@ -279,6 +286,9 @@ function fmtThai_(tMs) {
     p2(d.getUTCHours()) + ':' + p2(d.getUTCMinutes());
 }
 
+// เวลาสำหรับเขียนลงชีต: ขึ้นต้นด้วย ' ให้ Sheets เก็บเป็นข้อความ (ไม่แปลงเป็นวันที่ตาม locale)
+function cellTime_(tMs) { return "'" + fmtThai_(tMs); }
+
 function round2_(x) { return Math.round(x * 100) / 100; }
 
 function parseJson_(text) {
@@ -287,8 +297,13 @@ function parseJson_(text) {
 
 function errText_(e) { return (e && e.message) ? e.message : String(e); }
 
+// ลบทั้งรูปดิบและรูปที่ encodeURIComponent แล้ว
 function redact_(text, secret) {
-  return secret ? String(text).split(secret).join('***') : String(text);
+  var s = String(text);
+  if (!secret) return s;
+  s = s.split(secret).join('***');
+  var enc = encodeURIComponent(secret);
+  return enc === secret ? s : s.split(enc).join('***');
 }
 
 function clip_(text, secret) {

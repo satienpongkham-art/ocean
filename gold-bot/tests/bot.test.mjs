@@ -131,7 +131,7 @@ test('signal sent once, logged, and not repeated', () => {
   assert.equal(texts[1], signalText(p1.c));
   assert.equal(e.sheets.signals.rows.length, 2);
   const row = e.sheets.signals.rows[1];
-  assert.equal(row[0], '2026-12-14 14:45');
+  assert.equal(row[0], "'2026-12-14 14:45"); // ' = เก็บเป็นข้อความใน Sheets
   assert.equal(row[2], 'BUY');
   assert.equal(row[3], p1.c);
   assert.equal(e.props.GB_SIGNAL_DAY, '2026-12-14');
@@ -186,12 +186,63 @@ test('api error json counts as failure', () => {
 });
 
 test('network error message hides the api key', () => {
-  const e = env({ twelve: (p, url) => { throw new Error('Address unavailable: ' + url); } });
-  e.tick('2026-12-14 15:01');
-  assert.equal(e.props.GB_FAIL_COUNT, '1');
-  const err = e.statusOf('ข้อผิดพลาดล่าสุด');
-  assert.ok(err.includes('Address unavailable'), err);
-  assert.ok(!err.includes('TEST_KEY'), err);
+  const props = { ...PROPS, TWELVE_DATA_KEY: 'TEST/KEY+1' }; // รูป encodeURIComponent ต่างจากรูปดิบ
+  for (const form of [(k) => k, (k) => encodeURIComponent(k)]) {
+    const e = env({ props, twelve: () => { throw new Error('Address unavailable: apikey=' + form('TEST/KEY+1')); } });
+    e.at('2026-12-14 15:01');
+    assert.doesNotThrow(() => e.g.tick()); // ดึงข้อมูลไม่สำเร็จจัดการภายใน ไม่โยนต่อ
+    assert.equal(e.props.GB_FAIL_COUNT, '1');
+    const err = e.statusOf('ข้อผิดพลาดล่าสุด');
+    assert.ok(err.includes('Address unavailable: apikey=***'), err);
+    assert.ok(!err.includes('TEST/KEY+1') && !err.includes('TEST%2FKEY%2B1'), err);
+  }
+});
+
+test('third failure alert is sent even if the status sheet fails', () => {
+  const e = env({ twelve: () => ({ code: 503, body: 'down' }) });
+  e.g.sheet_('status');
+  e.sheets.status.clear = () => { throw new Error('sheet broken'); };
+  for (const iso of ['2026-12-14 15:01', '2026-12-14 15:06', '2026-12-14 15:11']) e.tick(iso);
+  assert.equal(e.props.GB_FAIL_COUNT, '3');
+  assert.equal(e.tgTexts().length, 1);
+  assert.ok(e.tgTexts()[0].startsWith(FAIL_PREFIX + ': '));
+});
+
+test('signals sheet failure does not repeat the alert', () => {
+  const world = setup1World({ pins: ['2026-12-14 14:45', '2026-12-15 14:45'], until: '2026-12-15 16:00' });
+  const e = env({ world });
+  const [mon, tue] = world.pinBars;
+  e.g.sheet_('signals', SIGNAL_HEADER);
+  const append = e.sheets.signals.appendRow;
+  e.sheets.signals.appendRow = () => { throw new Error('sheet broken'); };
+  assert.throws(() => e.tick('2026-12-14 15:01'), /sheet broken/);
+  const setups = () => e.tgTexts().filter((t) => t.startsWith('GoldBot Setup'));
+  assert.deepEqual(setups(), [signalText(mon.c)]);
+  assert.equal(e.props.GB_SIGNAL_DAY, '2026-12-14');
+  e.tick('2026-12-14 15:16'); // แท่งถัดไป: ตรวจ 14:45 ซ้ำได้ แต่วันนี้ส่งไปแล้ว
+  e.tick('2026-12-14 15:31');
+  assert.equal(setups().length, 1);
+  e.sheets.signals.appendRow = append;
+  e.tick('2026-12-15 15:01'); // วันถัดไปยังส่งได้
+  assert.deepEqual(setups(), [signalText(mon.c), signalText(tue.c)]);
+  assert.equal(e.sheets.signals.rows.length, 2);
+  assert.equal(e.props.GB_SIGNAL_DAY, '2026-12-15');
+});
+
+test('failed signal send is retried on the next bar and sent once', () => {
+  let down = true;
+  const e = env({ telegramOk: (p) => !(down && p.text.startsWith('GoldBot Setup')) });
+  const [p1] = e.world.pinBars;
+  assert.throws(() => e.tick('2026-12-14 15:01'), /Telegram/);
+  assert.equal(e.props.GB_SIGNAL_DAY, undefined);
+  down = false;
+  e.tick('2026-12-14 15:06'); // แท่งเดิม ไม่ดึงซ้ำ
+  e.tick('2026-12-14 15:16');
+  e.tick('2026-12-14 15:31');
+  const delivered = e.calls.filter((c) => c.method === 'sendMessage' && c.ok && c.payload.text.startsWith('GoldBot Setup'));
+  assert.deepEqual(delivered.map((c) => c.payload.text), [signalText(p1.c)]);
+  assert.equal(e.sheets.signals.rows.length, 2);
+  assert.equal(e.calls.filter((c) => c.ok && c.payload.text.startsWith('GoldBot ระบบพร้อม')).length, 1);
 });
 
 test('lagging bar is caught up without duplicates', () => {
@@ -205,6 +256,7 @@ test('lagging bar is caught up without duplicates', () => {
   assert.equal(e.tdCalls().length, 4);
   e.clock.hideFrom = null;
   e.tick('2026-12-14 15:16');
+  assert.equal(e.tgTexts().filter((t) => t.startsWith('GoldBot Setup')).length, 1); // ตามทันที่ 15:16 ทันที
   e.tick('2026-12-14 15:31');
   e.tick('2026-12-14 15:46');
   const sigs = e.tgTexts().filter((t) => t.startsWith('GoldBot Setup'));
@@ -231,8 +283,9 @@ test('backtest writes summary', () => {
   assert.ok(hi > 0);
   const trades = rows.slice(hi + 1);
   assert.equal(trades.length, 1);
-  assert.equal(trades[0][0], '2026-12-14 14:45');
+  assert.equal(trades[0][0], "'2026-12-14 14:45");
   assert.equal(trades[0][2], 'BUY');
+  assert.equal(trades[0][6], 'ยังเปิดอยู่');
 
   e.g.backtest(); // ล้างแล้วเขียนใหม่ ไม่ต่อท้าย
   assert.equal(e.sheets.backtest.rows.length, rows.length);
@@ -250,10 +303,11 @@ test('findChatId saves the chat id', () => {
   assert.throws(() => env({ props: {} }).g.findChatId(), /ยังไม่ได้ใส่ TELEGRAM_TOKEN/);
 });
 
-test('tick logs and records unexpected errors in status', () => {
+test('tick logs, records in status, and rethrows unexpected errors', () => {
   const e = env({ telegramOk: false });
   e.at('2026-12-14 15:01');
-  assert.doesNotThrow(() => e.g.tick());
+  assert.throws(() => e.g.tick(), /Telegram/); // ให้ Apps Script ส่งอีเมลแจ้งทริกเกอร์ล้มเหลว
+  assert.equal(e.statusOf('รันล่าสุด'), "'2026-12-14 15:01");
   assert.equal(e.tdCalls().length, 4);
   assert.match(e.statusOf('ข้อผิดพลาดล่าสุด'), /Telegram/);
   assert.ok(!e.statusOf('ข้อผิดพลาดล่าสุด').includes('123:TEST'));

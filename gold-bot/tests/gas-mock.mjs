@@ -1,7 +1,7 @@
 // บริการของ Google Apps Script แบบจำลองสำหรับทดสอบ Bot.js (ไม่มีการเชื่อมต่อเครือข่ายจริง)
 // twelve(params, url) -> {code, body} สำหรับ URL ของ Twelve Data
-// telegramOk = false -> Telegram ตอบ {ok:false} (HTTP 400) · updates = ผลของ getUpdates
-// ทุกการเรียก UrlFetchApp ถูกบันทึกใน calls: {host, url, params} หรือ {host, url, method, payload}
+// telegramOk = false หรือฟังก์ชัน (payload) => false -> Telegram ตอบ {ok:false} (HTTP 400) · updates = ผลของ getUpdates
+// ทุกการเรียก UrlFetchApp ถูกบันทึกใน calls: {host, url, params} หรือ {host, url, method, payload, ok}
 
 function response(code, body) {
   return { getResponseCode: () => code, getContentText: () => body };
@@ -63,9 +63,11 @@ export function makeGas({ props = {}, twelve, telegramOk = true, updates = [], t
       }
       if (u.host === 'api.telegram.org') {
         const method = u.pathname.split('/').pop();
-        calls.push({ host: u.host, url, method, payload: opts.payload ? { ...opts.payload } : undefined });
+        const payload = opts.payload ? { ...opts.payload } : undefined;
+        const ok = method === 'getUpdates' || (typeof telegramOk === 'function' ? telegramOk(payload) : telegramOk);
+        calls.push({ host: u.host, url, method, payload, ok });
         if (method === 'getUpdates') return response(200, JSON.stringify({ ok: true, result: updates }));
-        if (!telegramOk) return response(400, JSON.stringify({ ok: false, error_code: 400, description: 'Bad Request: chat not found' }));
+        if (!ok) return response(400, JSON.stringify({ ok: false, error_code: 400, description: 'Bad Request: chat not found' }));
         return response(200, JSON.stringify({ ok: true, result: { message_id: calls.length } }));
       }
       throw new Error('unexpected host ' + u.host);
