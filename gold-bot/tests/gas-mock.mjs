@@ -34,9 +34,11 @@ function makeSheet(name) {
   };
 }
 
-export function makeGas({ props = {}, twelve, telegramOk = true, updates = [], triggers: initialTriggers = [] } = {}) {
+export function makeGas({ props = {}, twelve, telegramOk = true, updates = [], triggers: initialTriggers = [], standalone = false } = {}) {
   const store = { ...props };
   const calls = [];
+  const mails = []; // MailApp.sendEmail: {to, subject, body}
+  const created = []; // ชื่อไฟล์ที่ SpreadsheetApp.create สร้าง
   const sheets = {};
   const logs = [];
   const triggers = initialTriggers.map((h) => makeTrigger(h, 5));
@@ -75,6 +77,8 @@ export function makeGas({ props = {}, twelve, telegramOk = true, updates = [], t
   };
 
   const spreadsheet = {
+    getId: () => 'SHEET_1',
+    getUrl: () => 'https://docs.google.com/spreadsheets/d/SHEET_1/edit',
     getSheetByName: (n) => sheets[n] || null,
     insertSheet(n) {
       if (sheets[n]) throw new Error('sheet exists: ' + n);
@@ -103,10 +107,17 @@ export function makeGas({ props = {}, twelve, telegramOk = true, updates = [], t
   const globals = {
     UrlFetchApp,
     PropertiesService: { getScriptProperties: () => scriptProps },
-    SpreadsheetApp: { getActiveSpreadsheet: () => spreadsheet },
+    // standalone = สคริปต์ที่ไม่ได้ผูกกับชีต: getActiveSpreadsheet() คืน null
+    SpreadsheetApp: {
+      getActiveSpreadsheet: () => (standalone ? null : spreadsheet),
+      create(name) { created.push(name); return spreadsheet; },
+      openById(id) { if (id !== 'SHEET_1') throw new Error('no sheet ' + id); return spreadsheet; }
+    },
+    MailApp: { sendEmail(to, subject, body) { mails.push({ to, subject, body }); } },
+    Session: { getEffectiveUser: () => ({ getEmail: () => 'owner@example.com' }) },
     ScriptApp,
     Logger: { log: (...a) => { logs.push(a.map(String).join(' ')); } }
   };
 
-  return { globals, calls, sheets, props: store, triggers, logs };
+  return { globals, calls, mails, created, sheets, props: store, triggers, logs };
 }

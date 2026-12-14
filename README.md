@@ -61,4 +61,4 @@
 
 เวอร์ชัน TradingView (ใช้ผ่านมือถือ) → ดู [tradingview/README.md](tradingview/README.md)
 
-Gold Bot บน Google Apps Script (แจ้งสัญญาณเข้า Telegram ฟรี ไม่ต้องเปิดคอม) → ดู [gold-bot/README.md](gold-bot/README.md)
+Gold Bot บน Google Apps Script (แจ้งสัญญาณทางอีเมลหรือ Telegram ฟรี ไม่ต้องเปิดคอม) → ดู [gold-bot/README.md](gold-bot/README.md)

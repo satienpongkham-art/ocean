@@ -57,11 +57,51 @@ test('missing properties', () => {
   assert.equal(e.tdCalls().length, 0);
   assert.equal(e.calls.length, 0);
 
-  const e2 = env({ props: { TWELVE_DATA_KEY: 'TEST_KEY' } });
-  assert.throws(() => e2.g.setup(), /TELEGRAM_TOKEN/);
-  e2.tick('2026-12-14 15:01');
+});
+
+test('without telegram: setup, ready and signal go to the owner email', () => {
+  const e = env({ props: { TWELVE_DATA_KEY: 'TEST_KEY' } });
+  e.g.setup();
+  assert.equal(e.triggers.filter((t) => t.handler === 'tick').length, 1);
+  e.tick('2026-12-14 15:01');
+  assert.equal(e.calls.filter((c) => c.host === 'api.telegram.org').length, 0);
+  assert.ok(e.mails.every((m) => m.to === 'owner@example.com'));
+  const bodies = e.mails.map((m) => m.body);
+  assert.equal(bodies[0], SETUP_TEXT);
+  assert.ok(bodies[1].startsWith('GoldBot ระบบพร้อม'));
+  assert.equal(bodies[2], signalText(e.world.pinBars[0].c));
+  assert.equal(e.mails[2].subject, bodies[2]);
+  assert.equal(e.sheets.signals.rows.length, 2);
+  assert.equal(e.sheets.signals.rows[1][6], NOTE_SENT);
+
+  // ใส่แค่ token แต่ยังไม่มี chat id -> ยังใช้อีเมล
+  const e2 = env({ props: { TWELVE_DATA_KEY: 'TEST_KEY', TELEGRAM_TOKEN: '123:TEST' } });
+  e2.g.setup();
   assert.equal(e2.calls.length, 0);
-  assert.equal(e2.triggers.length, 0);
+  assert.deepEqual(e2.mails.map((m) => m.body), [SETUP_TEXT]);
+});
+
+test('standalone script creates its own sheet and reuses it', () => {
+  const e = env({ props: { TWELVE_DATA_KEY: 'TEST_KEY' }, standalone: true });
+  e.g.setup();
+  assert.deepEqual(e.created, ['Gold Bot - สัญญาณทอง']);
+  assert.equal(e.props.GB_SHEET_ID, 'SHEET_1');
+  assert.ok(e.logs.some((l) => l.includes('https://docs.google.com/spreadsheets/d/SHEET_1/edit')));
+  e.g.setup();
+  assert.equal(e.created.length, 1); // ไม่สร้างซ้ำ
+  e.tick('2026-12-14 15:01');
+  assert.equal(e.sheets.signals.rows.length, 2);
+
+  const e2 = env({ props: { TWELVE_DATA_KEY: 'TEST_KEY' }, standalone: true });
+  e2.g.runTick_(utcOf('2026-12-14 15:01')); // ยังไม่รัน setup: tick ไม่สร้างชีตเอง
+  assert.equal(e2.created.length, 0);
+
+  const e3 = env({ props: { TWELVE_DATA_KEY: 'TEST_KEY' }, standalone: true });
+  e3.at('2026-12-14 15:01');
+  e3.g.backtest(); // backtest ก่อน setup ก็ได้: สร้างชีตให้
+  assert.equal(e3.created.length, 1);
+  assert.ok(e3.sheets.backtest.rows.some((r) => r[0] === 'จำนวนไม้'));
+  assert.equal(e3.mails.length, 0);
 });
 
 test('setup is idempotent', () => {

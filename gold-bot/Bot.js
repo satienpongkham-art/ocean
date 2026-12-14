@@ -2,10 +2,13 @@
 //
 // ทำงานอย่างไร: รัน setup() หนึ่งครั้ง ระบบจะสร้างตัวตั้งเวลา (trigger) ให้เรียก tick() ทุก 5 นาที
 // บนเซิร์ฟเวอร์ของ Google (ไม่ต้องเปิดคอมพิวเตอร์ทิ้งไว้) tick() ดึงแท่งราคา XAU/USD จาก Twelve Data
-// ตรวจสัญญาณตามกฎใน Logic.js แล้วส่งข้อความเข้า Telegram และบันทึกลง Google Sheet
+// ตรวจสัญญาณตามกฎใน Logic.js แล้วแจ้งเตือนและบันทึกลง Google Sheet
+// การแจ้งเตือน: ถ้าใส่ TELEGRAM_TOKEN และ TELEGRAM_CHAT_ID ครบ จะส่งเข้า Telegram
+// ถ้าไม่ใส่ จะส่งอีเมลถึงเจ้าของสคริปต์ (Gmail ของคุณเอง) แทน
+// ชีต: ถ้าสคริปต์ผูกกับ Google Sheet จะใช้ชีตนั้น ถ้าไม่ผูก setup() จะสร้างชีตใหม่ให้ (GB_SHEET_ID)
 //
 // ระบบนี้เป็นผู้ช่วยแจ้งสัญญาณเท่านั้น: ไม่ส่งออเดอร์ และไม่เชื่อมต่อโบรกเกอร์ใด ๆ ทั้งสิ้น
-// คีย์และโทเคนเก็บใน Script Properties เท่านั้น (TWELVE_DATA_KEY, TELEGRAM_TOKEN, TELEGRAM_CHAT_ID)
+// คีย์และโทเคนเก็บใน Script Properties เท่านั้น (TWELVE_DATA_KEY จำเป็น · TELEGRAM_TOKEN, TELEGRAM_CHAT_ID ไม่บังคับ)
 // ห้ามพิมพ์คีย์ลงในโค้ดนี้
 //
 // ฟังก์ชันที่ลงท้ายด้วย _ เป็นฟังก์ชันภายใน (ไม่แสดงในเมนู Run ของ Apps Script)
@@ -20,13 +23,16 @@ var GB_NOTE_STALE = 'ไม่แจ้ง: ช้าเกิน 20 นาท�
 var GB_KV_HEADER = ['หัวข้อ', 'ค่า'];
 var GB_SETUP_TEXT = 'GoldBot ตั้งค่าเสร็จ ✅ จะหาสัญญาณ 14:00–24:00 เวลาไทย (จ.–ศ.) · ระบบนี้ไม่ส่งออเดอร์';
 var GB_FAIL_TEXT = 'GoldBot ดึงข้อมูลไม่สำเร็จ 3 รอบติดกัน: ';
+var GB_SHEET_NAME = 'Gold Bot - สัญญาณทอง';
 var GB_RESULT_TEXT = { TP: 'ถึงเป้า', SL: 'โดนตัดขาดทุน', TIME: 'ปิดตามเวลา', OPEN: 'ยังเปิดอยู่' };
 
 // ---- ฟังก์ชันที่ผู้ใช้กด Run ได้ ----
 
-// ตั้งค่าครั้งแรก (รันซ้ำได้): สร้างชีต, ตั้งเวลา tick ทุก 5 นาที (เหลือตัวเดียวเสมอ), แจ้ง Telegram
+// ตั้งค่าครั้งแรก (รันซ้ำได้): สร้างชีต, ตั้งเวลา tick ทุก 5 นาที (เหลือตัวเดียวเสมอ), ส่งข้อความยืนยัน
 function setup() {
   props_();
+  var ss = spreadsheet_(true);
+  Logger.log('ชีตของ GoldBot: ' + ss.getUrl());
   sheet_('signals', GB_SIGNAL_HEADER);
   sheet_('status', GB_KV_HEADER);
   sheet_('backtest', GB_KV_HEADER);
@@ -35,7 +41,7 @@ function setup() {
     if (triggers[i].getHandlerFunction() === 'tick') ScriptApp.deleteTrigger(triggers[i]);
   }
   ScriptApp.newTrigger('tick').timeBased().everyMinutes(5).create();
-  sendTelegram_(GB_SETUP_TEXT);
+  notify_(GB_SETUP_TEXT);
 }
 
 // หา chat id จากข้อความล่าสุดที่ส่งหาบอท แล้วบันทึกเป็น TELEGRAM_CHAT_ID
@@ -76,8 +82,9 @@ function tick() {
   }
 }
 
-// ทดสอบย้อนหลังด้วยข้อมูลจาก Twelve Data แล้วเขียนผลลงชีต backtest (ไม่ส่ง Telegram)
+// ทดสอบย้อนหลังด้วยข้อมูลจาก Twelve Data แล้วเขียนผลลงชีต backtest (ไม่ส่งแจ้งเตือน)
 function backtest() {
+  var ss = spreadsheet_(true); // สคริปต์ที่ไม่ผูกชีต: สร้างชีตให้ถ้ายังไม่มี
   var data = fetchAll_(GB_BACKTEST_SIZES);
   var last = lastClosedIndex(data.m15, 15, thaiMs(Date.now()));
   if (last < 0) throw new Error('ไม่มีแท่ง 15 นาทีที่ปิดแล้วสำหรับทดสอบย้อนหลัง');
@@ -113,7 +120,7 @@ function backtest() {
   sh.clear();
   sh.getRange(1, 1, summary.length, 2).setValues(summary);
   sh.getRange(summary.length + 2, 1, table.length, table[0].length).setValues(table);
-  Logger.log('backtest เสร็จ: ' + s.count + ' ไม้, กำไรรวม $' + s.totalUsd + ' (ดูชีต backtest)');
+  Logger.log('backtest เสร็จ: ' + s.count + ' ไม้, กำไรรวม $' + s.totalUsd + ' (ดูแท็บ backtest ใน ' + ss.getUrl() + ')');
 }
 
 // ---- ฟังก์ชันภายใน ----
@@ -142,7 +149,7 @@ function runTick_(nowUtcMs) {
     // แจ้งครั้งเดียวต่อช่วงที่ล้มเหลว; ตั้งธงหลังส่งสำเร็จเท่านั้น (ส่งไม่ได้ -> ลองใหม่รอบถัดไป)
     // แจ้งก่อนเขียนชีต เพื่อไม่ให้ชีตที่ล้มเหลวกลบการแจ้งเตือน
     if (n >= 3 && sp.getProperty('GB_FAIL_ALERTED') !== '1') {
-      sendTelegram_(GB_FAIL_TEXT + errText_(e));
+      notify_(GB_FAIL_TEXT + errText_(e));
       sp.setProperty('GB_FAIL_ALERTED', '1');
     }
     try {
@@ -166,7 +173,7 @@ function runTick_(nowUtcMs) {
 
   var today = dayKey(barT);
   if (sp.getProperty('GB_READY_DAY') !== today) {
-    sendTelegram_(formatReady(view, nowT));
+    notify_(formatReady(view, nowT));
     sp.setProperty('GB_READY_DAY', today);
   }
 
@@ -183,7 +190,7 @@ function runTick_(nowUtcMs) {
   for (var i = 0; i < sigs.length; i++) {
     // สัญญาณที่ช้าเกิน 20 นาที (เช่นรันครั้งแรกกลางช่วง หรือส่งไม่สำเร็จจนเลยเวลา) ราคาอาจไปไกลแล้ว: บันทึกอย่างเดียว
     var fresh = sigs[i].closeT >= nowT - GB_STALE_MS;
-    if (fresh) sendTelegram_(formatSignal(sigs[i]));
+    if (fresh) notify_(formatSignal(sigs[i]));
     sp.setProperty('GB_SIGNAL_DAY', sigs[i].day); // บันทึกก่อนเขียนชีต เพื่อไม่ส่งซ้ำแม้ชีตล้มเหลว
     sheet_('signals', GB_SIGNAL_HEADER).appendRow(signalRow_(sigs[i]).concat([fresh ? GB_NOTE_SENT : GB_NOTE_STALE]));
   }
@@ -219,8 +226,19 @@ function fetchAll_(sizes) {
   };
 }
 
-function sendTelegram_(text) {
+// แจ้งเตือน: Telegram ถ้าตั้งค่าครบ ไม่งั้นส่งอีเมลถึงเจ้าของสคริปต์
+function notify_(text) {
   var p = props_();
+  if (p.token && p.chatId) {
+    sendTelegram_(text, p);
+    return;
+  }
+  var to = Session.getEffectiveUser().getEmail();
+  if (!to) throw new Error('ส่งอีเมลแจ้งเตือนไม่ได้: ไม่พบอีเมลของเจ้าของสคริปต์');
+  MailApp.sendEmail(to, text.length > 120 ? text.slice(0, 120) + '…' : text, text);
+}
+
+function sendTelegram_(text, p) {
   var res = fetch_('https://api.telegram.org/bot' + p.token + '/sendMessage', {
     method: 'post',
     payload: { chat_id: p.chatId, text: text },
@@ -233,16 +251,34 @@ function sendTelegram_(text) {
   }
 }
 
-function sheet_(name, headerRow) {
+// ชีตที่ผูกกับสคริปต์ หรือชีตที่ setup() สร้างไว้ (GB_SHEET_ID); create = true ให้สร้างถ้ายังไม่มี
+function spreadsheet_(create) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  if (!ss) throw new Error('สคริปต์นี้ต้องผูกกับ Google Sheet (เปิดจากเมนู ส่วนขยาย > Apps Script ของชีต)');
+  if (ss) return ss;
+  var sp = PropertiesService.getScriptProperties();
+  var id = sp.getProperty('GB_SHEET_ID');
+  if (id) return SpreadsheetApp.openById(id);
+  if (!create) throw new Error('ยังไม่มีชีตของ GoldBot: รัน setup() ก่อน');
+  ss = SpreadsheetApp.create(GB_SHEET_NAME);
+  sp.setProperty('GB_SHEET_ID', ss.getId());
+  return ss;
+}
+
+function sheet_(name, headerRow) {
+  var ss = spreadsheet_(false);
   var sh = ss.getSheetByName(name) || ss.insertSheet(name);
   if (headerRow && sh.getLastRow() === 0) sh.appendRow(headerRow);
   return sh;
 }
 
+// TWELVE_DATA_KEY จำเป็น · Telegram ไม่บังคับ (ค่าว่าง = ใช้อีเมลแทน)
 function props_() {
-  return { key: prop_('TWELVE_DATA_KEY'), token: prop_('TELEGRAM_TOKEN'), chatId: prop_('TELEGRAM_CHAT_ID') };
+  return { key: prop_('TWELVE_DATA_KEY'), token: optProp_('TELEGRAM_TOKEN'), chatId: optProp_('TELEGRAM_CHAT_ID') };
+}
+
+function optProp_(name) {
+  var v = PropertiesService.getScriptProperties().getProperty(name);
+  return v === null || v === undefined ? '' : String(v).trim();
 }
 
 function prop_(name) {
