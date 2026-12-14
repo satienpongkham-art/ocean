@@ -112,3 +112,181 @@ function isWeekday(tMs) {
   var w = new Date(tMs).getUTCDay();
   return w >= 1 && w <= 5;
 }
+
+// ---- แท่งราคา, อินดิเคเตอร์, แนว และการสแกนสัญญาณ ----
+
+var GB_BAD_BARS = 'ข้อมูลแท่งไม่ถูกต้อง';
+
+// values จาก Twelve Data (ใหม่สุดมาก่อน) -> Bar[] เรียงเก่าไปใหม่ {t,o,h,l,c}
+function parseBars(values) {
+  if (!values || !values.length) throw new Error(GB_BAD_BARS);
+  var out = [];
+  for (var n = 0; n < values.length; n++) {
+    var v = values[n];
+    var m = v && typeof v.datetime === 'string'
+      ? /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(v.datetime) : null;
+    if (!m) throw new Error(GB_BAD_BARS);
+    var b = {
+      t: Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)),
+      o: Number(v.open), h: Number(v.high), l: Number(v.low), c: Number(v.close)
+    };
+    if (isNaN(b.o) || isNaN(b.h) || isNaN(b.l) || isNaN(b.c)) throw new Error(GB_BAD_BARS);
+    out.push(b);
+  }
+  out.sort(function (a, b) { return a.t - b.t; });
+  return out;
+}
+
+// ดัชนีแท่งสุดท้ายที่ปิดแล้ว ณ atMs (t + interval <= atMs) หรือ -1
+function lastClosedIndex(bars, intervalMin, atMs) {
+  var lo = 0, hi = bars.length - 1, ans = -1;
+  while (lo <= hi) {
+    var mid = (lo + hi) >> 1;
+    if (bars[mid].t + intervalMin * 60000 <= atMs) { ans = mid; lo = mid + 1; } else { hi = mid - 1; }
+  }
+  return ans;
+}
+
+function ema(values, period) {
+  var out = [];
+  for (var i = 0; i < values.length; i++) out.push(NaN);
+  if (values.length < period) return out;
+  var sum = 0;
+  for (var j = 0; j < period; j++) sum += values[j];
+  out[period - 1] = sum / period;
+  var a = 2 / (period + 1);
+  for (var k = period; k < values.length; k++) out[k] = a * values[k] + (1 - a) * out[k - 1];
+  return out;
+}
+
+function trendAt(bars, emaArr, i, slopeBars) {
+  if (i < 0 || i < slopeBars) return 0;
+  var e = emaArr[i], ep = emaArr[i - slopeBars];
+  if (isNaN(e) || isNaN(ep) || isNaN(bars[i].c)) return 0;
+  return trendDir(bars[i].c, e, ep);
+}
+
+// แนว swing ของ H4 (fractal 2 แท่งแต่ละข้าง) ใหม่สุดก่อน; i = ดัชนีแท่งปิดล่าสุด
+function swingLevels(h4, i, lookback, count) {
+  var out = [], nh = 0, nl = 0;
+  var lowest = Math.max(2, i - lookback + 1);
+  for (var j = i - 2; j >= lowest && (nh < count || nl < count); j--) {
+    if (nh < count && isSwingHigh(h4[j - 2].h, h4[j - 1].h, h4[j].h, h4[j + 1].h, h4[j + 2].h)) {
+      nh++; out.push({ price: h4[j].h, kind: 'H' });
+    }
+    if (nl < count && isSwingLow(h4[j - 2].l, h4[j - 1].l, h4[j].l, h4[j + 1].l, h4[j + 2].l)) {
+      nl++; out.push({ price: h4[j].l, kind: 'L' });
+    }
+  }
+  return out;
+}
+
+// แท่งรายวันล่าสุดที่ t < dayStartMs
+function prevDayHL(d1, dayStartMs) {
+  for (var i = d1.length - 1; i >= 0; i--) {
+    if (d1[i].t < dayStartMs) return { h: d1[i].h, l: d1[i].l };
+  }
+  return null;
+}
+
+function closesOf(bars) {
+  var c = [];
+  for (var i = 0; i < bars.length; i++) c.push(bars[i].c);
+  return c;
+}
+
+function buildContext(data, p) {
+  p = p || GB;
+  return {
+    m15: data.m15, h1: data.h1, h4: data.h4, d1: data.d1, p: p,
+    ema20: ema(closesOf(data.m15), p.EMA_PULLBACK),
+    emaH1: ema(closesOf(data.h1), p.EMA_TREND),
+    emaH4: ema(closesOf(data.h4), p.EMA_TREND)
+  };
+}
+
+function marketView(ctx, atMs) {
+  var p = ctx.p;
+  var i1 = lastClosedIndex(ctx.h1, 60, atMs);
+  var i4 = lastClosedIndex(ctx.h4, 240, atMs);
+  var trendH1 = trendAt(ctx.h1, ctx.emaH1, i1, p.EMA_SLOPE_BARS);
+  var trendH4 = trendAt(ctx.h4, ctx.emaH4, i4, p.EMA_SLOPE_BARS);
+  var dayStart = atMs - (((atMs % 86400000) + 86400000) % 86400000);
+  var pd = prevDayHL(ctx.d1, dayStart);
+  var levels = null;
+  if (pd && i4 + 1 >= 5) {
+    levels = [{ price: pd.h, label: 'PDH' }, { price: pd.l, label: 'PDL' }];
+    var sw = swingLevels(ctx.h4, i4, p.SWING_LOOKBACK, p.SWING_COUNT);
+    var nh = 0, nl = 0;
+    for (var s = 0; s < sw.length; s++) {
+      if (sw[s].kind === 'H') { nh++; levels.push({ price: sw[s].price, label: 'H4H' + nh }); }
+      else { nl++; levels.push({ price: sw[s].price, label: 'H4L' + nl }); }
+    }
+  }
+  return { trendH4: trendH4, trendH1: trendH1, trend: confirmedTrend(trendH4, trendH1), levels: levels };
+}
+
+// สัญญาณของแท่ง 15m ที่ปิดแล้วที่ดัชนี k (สะท้อน mt5/GoldDaySetup.mq5 OnNewBar)
+function signalAt(ctx, k) {
+  var p = ctx.p;
+  if (k < 1 || k >= ctx.m15.length) return null;
+  var cur = ctx.m15[k], prev = ctx.m15[k - 1];
+  var closeT = cur.t + 15 * 60000;
+  if (!isWeekday(cur.t)) return null;
+  if (!inWindow(minuteOfDay(closeT), p.START_MIN, p.END_MIN)) return null;
+  var e20 = ctx.ema20[k];
+  if (isNaN(e20)) return null;
+  var view = marketView(ctx, closeT);
+  var touch = pointsToPrice(p.TOUCH_POINTS);
+  var s1 = 0, s3 = 0;
+  if (p.USE_SETUP1) {
+    s1 = setup1Signal(view.trend, cur.o, cur.h, cur.l, cur.c, prev.o, prev.c, e20, touch);
+  }
+  if (p.USE_SETUP3 && view.levels) {
+    for (var i = 0; i < view.levels.length && s3 === 0; i++) {
+      s3 = setup3Signal(view.levels[i].price, view.trendH4, p.SETUP3_TREND_FILTER,
+        cur.o, cur.h, cur.l, cur.c, prev.o, prev.c, touch);
+    }
+  }
+  var dir = pickSignal(s1, s3);
+  if (dir === 0) return null;
+  var st = computeStops(dir, cur.c, p.SL_POINTS, p.TP_POINTS);
+  return {
+    k: k, t: cur.t, closeT: closeT, day: dayKey(cur.t),
+    setup: s1 !== 0 ? 1 : 3, dir: dir, entry: cur.c, sl: st.sl, tp: st.tp
+  };
+}
+
+// สแกน fromK..toK (รวมปลาย) วันละไม่เกิน 1 สัญญาณ ข้ามวันใน usedDays; ไม่แก้ค่าที่รับเข้ามา
+function scanSignals(ctx, fromK, toK, usedDays) {
+  var used = {}, key;
+  for (key in (usedDays || {})) { if (usedDays[key]) used[key] = true; }
+  var out = [];
+  for (var k = Math.max(1, fromK); k <= toK; k++) {
+    var day = dayKey(ctx.m15[k].t);
+    if (used[day]) continue;
+    var s = signalAt(ctx, k);
+    if (s) { used[s.day] = true; out.push(s); }
+  }
+  return out;
+}
+
+function formatSignal(sig, p) {
+  p = p || GB;
+  var risk = Math.round(pointsToPrice(p.SL_POINTS) * p.LOT * p.OZ_PER_LOT);
+  return 'GoldBot Setup' + sig.setup + ' ' + (sig.dir > 0 ? 'BUY' : 'SELL') + ' ' + p.SYMBOL +
+    ' @' + sig.entry.toFixed(2) + ' SL ' + sig.sl.toFixed(2) + ' TP ' + sig.tp.toFixed(2) +
+    ' | เสี่ยง ≈$' + risk + ' ที่ ' + p.LOT + ' lot';
+}
+
+function trendWord(d) { return d > 0 ? 'ขึ้น' : (d < 0 ? 'ลง' : 'ไม่ชัด'); }
+
+function formatReady(view, thaiNowMs) {
+  var d = new Date(thaiNowMs);
+  var dd = d.getUTCDate(), mm = d.getUTCMonth() + 1;
+  var date = (dd < 10 ? '0' : '') + dd + '/' + (mm < 10 ? '0' : '') + mm + '/' + d.getUTCFullYear();
+  var lv = [];
+  if (view.levels) for (var i = 0; i < view.levels.length; i++) lv.push(view.levels[i].price.toFixed(2));
+  return 'GoldBot ระบบพร้อม ' + date + ' · เทรนด์ 4h ' + trendWord(view.trendH4) +
+    ' · 1h ' + trendWord(view.trendH1) + ' · แนว ' + (lv.length ? lv.join(' / ') : '-');
+}
