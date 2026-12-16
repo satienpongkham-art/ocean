@@ -12,7 +12,7 @@ test('GoldBot.gs is up to date with Logic.js + Bot.js (run node gold-bot/build.m
 test('GoldBot.gs loads as one Apps Script file', () => {
   const ctx = vm.createContext({});
   vm.runInContext(readFileSync(new URL('../GoldBot.gs', import.meta.url), 'utf8'), ctx);
-  for (const f of ['myFunction', 'setup', 'findChatId', 'tick', 'backtest', 'signalAt', 'runBacktest']) {
+  for (const f of ['myFunction', 'setup', 'findChatId', 'tick', 'backtest', 'testSignal', 'signalAt', 'runBacktest']) {
     assert.equal(typeof ctx[f], 'function', f);
   }
 });

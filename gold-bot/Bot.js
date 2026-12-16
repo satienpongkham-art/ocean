@@ -24,6 +24,7 @@ var GB_KV_HEADER = ['หัวข้อ', 'ค่า'];
 var GB_SETUP_TEXT = 'GoldBot ตั้งค่าเสร็จ ✅ จะหาสัญญาณ 14:00–24:00 เวลาไทย (จ.–ศ.) · ระบบนี้ไม่ส่งออเดอร์';
 var GB_FAIL_TEXT = 'GoldBot ดึงข้อมูลไม่สำเร็จ 3 รอบติดกัน: ';
 var GB_SHEET_NAME = 'Gold Bot - สัญญาณทอง';
+var GB_TEST_PREFIX = '🧪 ทดสอบ ห้ามเปิดออเดอร์ · ';
 var GB_RESULT_TEXT = { TP: 'ถึงเป้า', SL: 'โดนตัดขาดทุน', TIME: 'ปิดตามเวลา', OPEN: 'ยังเปิดอยู่' };
 
 // ---- ฟังก์ชันที่ผู้ใช้กด Run ได้ ----
@@ -121,6 +122,23 @@ function backtest() {
   sh.getRange(1, 1, summary.length, 2).setValues(summary);
   sh.getRange(summary.length + 2, 1, table.length, table[0].length).setValues(table);
   Logger.log('backtest เสร็จ: ' + s.count + ' ไม้, กำไรรวม $' + s.totalUsd + ' (ดูแท็บ backtest ใน ' + ss.getUrl() + ')');
+}
+
+// ส่งข้อความทดสอบ 1 ครั้ง: ดูหน้าตาสัญญาณ + เช็กว่าอีเมล/Telegram ได้รับจริง + เช็กคีย์ Twelve Data
+// ใช้ราคาปิดล่าสุดจริง แต่ข้อความขึ้นต้นด้วย "ทดสอบ ห้ามเปิดออเดอร์" เสมอ และไม่บันทึกลงชีต signals
+function testSignal() {
+  props_();
+  var text;
+  try {
+    var bars = fetchSeries_('15min', 3);
+    var c = bars[bars.length - 1].c;
+    var sig = { setup: 1, dir: 1, entry: c, sl: c - pointsToPrice(GB.SL_POINTS), tp: c + pointsToPrice(GB.TP_POINTS) };
+    text = GB_TEST_PREFIX + formatSignal(sig) + ' · ดึงราคาได้ ✅';
+  } catch (e) {
+    text = GB_TEST_PREFIX + 'การแจ้งเตือนใช้งานได้ ✅ แต่ดึงราคาไม่สำเร็จ ❌ ' + errText_(e);
+  }
+  notify_(text);
+  Logger.log('ส่งข้อความทดสอบแล้ว: ' + text);
 }
 
 // ---- ฟังก์ชันภายใน ----

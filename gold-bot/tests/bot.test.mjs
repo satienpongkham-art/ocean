@@ -431,3 +431,23 @@ test('tick logs, records in status, and rethrows unexpected errors', () => {
   assert.ok(e.logs.length > 0);
   assert.equal(e.props.GB_READY_DAY, undefined); // ส่งไม่สำเร็จ -> ลองใหม่แท่งถัดไป
 });
+
+test('testSignal emails a clearly marked sample with the latest price', () => {
+  const e = env({ props: { TWELVE_DATA_KEY: 'TEST_KEY' } });
+  e.at('2026-12-14 15:01');
+  e.g.testSignal();
+  assert.equal(e.mails.length, 1);
+  const body = e.mails[0].body;
+  assert.ok(body.startsWith('🧪 ทดสอบ ห้ามเปิดออเดอร์ · GoldBot Setup1 BUY XAU/USD @'));
+  assert.ok(e.mails[0].subject.startsWith('🧪 ทดสอบ ห้ามเปิดออเดอร์'));
+  assert.ok(body.endsWith('ดึงราคาได้ ✅'));
+  assert.equal(e.sheets.signals, undefined);
+
+  const bad = env({ props: { TWELVE_DATA_KEY: 'TEST_KEY' }, twelve: () => ({ code: 200, body: JSON.stringify({ status: 'error', code: 401, message: 'bad key TEST_KEY' }) }) });
+  bad.g.testSignal();
+  assert.equal(bad.mails.length, 1);
+  assert.match(bad.mails[0].body, /การแจ้งเตือนใช้งานได้ ✅ แต่ดึงราคาไม่สำเร็จ ❌/);
+  assert.ok(!bad.mails[0].body.includes('TEST_KEY'));
+
+  assert.throws(() => env({ props: {} }).g.testSignal(), /ยังไม่ได้ใส่ TWELVE_DATA_KEY/);
+});
