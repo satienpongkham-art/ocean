@@ -1,6 +1,9 @@
 // GoldBot.gs — ไฟล์รวม (สร้างจาก Logic.js + Bot.js ด้วย node gold-bot/build.mjs ห้ามแก้ไฟล์นี้ตรง ๆ)
 // วางทั้งไฟล์นี้ในโปรเจกต์ Apps Script ไฟล์เดียว
 
+// ปุ่ม "เรียกใช้" ของ Apps Script เลือก myFunction ไว้ให้ตั้งแต่แรก: กดเรียกใช้ได้เลย = รัน setup()
+function myFunction() { setup(); }
+
 // Logic.js - ตรรกะล้วน (pure logic) ของ GoldBot
 // ใช้ร่วมกันทั้งใน Google Apps Script และ Node (โหลดผ่าน node:vm เพื่อทดสอบ)
 // ห้ามเรียกบริการของ Google (UrlFetchApp, SpreadsheetApp ฯลฯ) ในไฟล์นี้
